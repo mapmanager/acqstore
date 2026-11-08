@@ -39,7 +39,7 @@ dependencies = [
     "pooch>=1.9.0",
     "tabulate>=0.10.0",
     "pyabf>=2.3.8",
-    "zarr>=3.2.1",
+    "zarr>=3.4.0",
     "s3fs>=2026.6.0",
     "bioio-ome-zarr>=3.5.1",
 ]
@@ -47,7 +47,8 @@ dependencies = [
 [project.optional-dependencies]
 nwb = [
     "nwbinspector>=0.7.2",
-    "pynwb>=4.1.0,<5",
+    "pynwb>=4.2.0,<5",
+    "hdmf-zarr>=0.14.0,<0.15",
 ]
 nwb-remote = [
     "nwbinspector>=0.7.2",
