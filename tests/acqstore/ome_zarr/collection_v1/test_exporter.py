@@ -13,6 +13,12 @@ import pytest
 
 from acqstore.acq_image.acq_image import AcqImage
 from acqstore.acq_image.acq_image_list import AcqImageList
+from acqstore.acq_image.analysis.event_analysis.event_analysis import (
+    AcqImageEvent,
+    EventAnalysis,
+    EventStats,
+    EventType,
+)
 from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import (
     RadonVelocityAnalysis,
 )
@@ -270,3 +276,57 @@ def test_exports_summary_only_analysis_without_csv_resource(
     assert len(analyses) == 1
     assert analyses[0]['summary'] == {'velocity_mean': 2.5}
     assert 'resources' not in analyses[0]
+
+
+def test_exports_collection_event_table_with_no_events_and_event_rows(
+    tmp_path: Path,
+    make_acq_image: Callable[..., AcqImage],
+    make_acq_image_list: Callable[..., AcqImageList],
+) -> None:
+    """Advertise tables/event.csv for no_events and per-event pool rows."""
+    image = make_acq_image()
+    empty_roi = image.rois.create_rect_roi(name='empty events')
+    filled_roi = image.rois.create_rect_roi(name='filled events')
+
+    for roi in (empty_roi, filled_roi):
+        velocity = RadonVelocityAnalysis(channel=0, roi_id=roi.roi_id)
+        velocity.result.summary = {'velocity_mean': 1.0}
+        image.analysis_set.add(velocity)
+
+    empty_events = EventAnalysis(channel=0, roi_id=empty_roi.roi_id)
+    filled_events = EventAnalysis(channel=0, roi_id=filled_roi.roi_id)
+    filled_events.add_events(
+        [
+            AcqImageEvent(
+                id=1,
+                x0=1.0,
+                x1=2.0,
+                event_type=EventType.RISE,
+                event_stats=EventStats(
+                    n=2, mean=5.0, min=4.0, max=6.0, std=1.0, se=0.5, cv=0.2
+                ),
+            )
+        ]
+    )
+    image.analysis_set.add(empty_events)
+    image.analysis_set.add(filled_events)
+    image.analysis_set._results_csv_loaded = True
+    destination = tmp_path / 'events.ome.zarr'
+
+    AcqStoreOmeZarrCollectionExporter(destination).export(make_acq_image_list(image))
+
+    manifest = json.loads((destination / 'acqstore' / 'collection.json').read_text())
+    member = manifest['members'][0]
+    collection_tables = manifest.get('resources', {}).get('tables', [])
+    event_resources = [resource for resource in collection_tables if resource['id'] == 'event']
+    assert len(event_resources) == 1
+    assert event_resources[0]['path'] == 'tables/event.csv'
+    event_table = pd.read_csv(destination / event_resources[0]['path'])
+    analyzed = event_table.loc[event_table['event_row_type'] != 'not_analyzed']
+    assert set(analyzed['event_row_type']) == {'no_events', 'event'}
+    assert set(analyzed['acq_image_id']) == {member['id']}
+    assert set(analyzed['roi_id']) == {empty_roi.roi_id, filled_roi.roi_id}
+    event_rows = event_table.loc[event_table['event_row_type'] == 'event']
+    assert list(event_rows['event_id']) == [1]
+    assert list(event_rows['event_type']) == ['rise']
+    assert list(event_rows['duration']) == [1.0]

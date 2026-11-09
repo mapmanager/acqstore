@@ -5,6 +5,7 @@ from __future__ import annotations
 from acqstore.acq_image.analysis.event_analysis.event_analysis import (
     EventAnalysis,
     EventStats,
+    EventType,
     calculate_window_stats,
 )
 from acqstore.acq_image.analysis.model import AnalysisPlotData, AnalysisResult, BaseAnalysis
@@ -126,3 +127,37 @@ def test_load_json_requires_current_summary_shape() -> None:
         assert "Unsupported event summary version" in str(exc)
     else:  # pragma: no cover - defensive assertion branch
         raise AssertionError("old event JSON loaded unexpectedly")
+
+
+def test_event_type_includes_nan_gap() -> None:
+    """EventType should expose the nan_gap category used by kymflow import."""
+    assert EventType.NAN_GAP.value == "nan_gap"
+    assert {member.value for member in EventType} == {
+        "user",
+        "rise",
+        "fall",
+        "transient",
+        "nan_gap",
+    }
+
+
+def test_summary_columns_and_values_include_nan_gap_events() -> None:
+    """Pool summary schema/values should count nan_gap events."""
+    plot_data = AnalysisPlotData(
+        x=(0.0, 1.0, 2.0, 3.0),
+        y=(10.0, 20.0, 30.0, 40.0),
+        x_label="Time (s)",
+        y_label="Velocity",
+    )
+    analysis = EventAnalysis(channel=0, roi_id=1, detection_params={"pre_post_win_sec": 1.0})
+    analysis.add_event(1.0, 2.0, plot_data=plot_data, event_type=EventType.NAN_GAP)
+    analysis.add_event(2.0, 3.0, plot_data=plot_data, event_type=EventType.RISE)
+
+    assert "nan_gap_events" in analysis.get_summary_columns()
+    values = analysis.get_summary_values()
+    assert values["num_events"] == 2
+    assert values["nan_gap_events"] == 1
+    assert values["rise_events"] == 1
+    assert values["user_events"] == 0
+    assert values["fall_events"] == 0
+    assert values["transient_events"] == 0

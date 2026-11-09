@@ -580,6 +580,8 @@ class AcqStoreOmeZarrCollectionExporter:
         velocity_columns = tuple(column for column, _, _ in velocity_pool.get_analysis_column_specs())
         sum_pool = acq_image_list.sum_intensity_analysis_pool
         sum_intensity = sum_pool.get_dataframe()
+        event_pool = acq_image_list.event_analysis_pool
+        event = event_pool.get_dataframe()
         pools = (
             (
                 'velocity',
@@ -592,6 +594,13 @@ class AcqStoreOmeZarrCollectionExporter:
                 sum_pool.row_type_column in sum_intensity.columns
                 and bool(sum_intensity[sum_pool.row_type_column].notna().any())
                 and bool(sum_intensity[sum_pool.row_type_column].astype(str).ne('not_analyzed').any()),
+            ),
+            (
+                'event',
+                event,
+                event_pool.row_type_column in event.columns
+                and bool(event[event_pool.row_type_column].notna().any())
+                and bool(event[event_pool.row_type_column].astype(str).ne('not_analyzed').any()),
             ),
         )
         for resource_id, dataframe, has_results in pools:

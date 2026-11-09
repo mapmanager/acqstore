@@ -769,6 +769,7 @@ class AcqImageList:
 
     def _attach_analysis_pools(self) -> None:
         """Create collection-level analysis pools owned by this list."""
+        from acqstore.analysis_pool.event_analysis_pool import EventAnalysisPool
         from acqstore.analysis_pool.sum_intensity_analysis_pool import (
             SumIntensityAnalysisPool,
         )
@@ -776,6 +777,7 @@ class AcqImageList:
 
         self.velocity_analysis_pool = VelocityAnalysisPool(self)
         self.sum_intensity_analysis_pool = SumIntensityAnalysisPool(self)
+        self.event_analysis_pool = EventAnalysisPool(self)
 
     def __len__(self) -> int:
         """Return number of files in the collection."""

@@ -41,6 +41,7 @@ class EventType(StrEnum):
     RISE = "rise"
     FALL = "fall"
     TRANSIENT = "transient"
+    NAN_GAP = "nan_gap"  # abb 20261109 in converting v1 kymflow
 
 
 @dataclass(frozen=True, slots=True)
@@ -461,6 +462,7 @@ class EventAnalysis(BaseAnalysis):
         "rise_events",
         "fall_events",
         "transient_events",
+        "nan_gap_events",  # abb in v1 kymflow conversion
         "mean_duration",
     )
     exclusive_group = None
@@ -682,10 +684,78 @@ class EventAnalysis(BaseAnalysis):
             "user_events": type_counts[EventType.USER.value],
             "rise_events": type_counts[EventType.RISE.value],
             "fall_events": type_counts[EventType.FALL.value],
+            "nan_gap_events": type_counts[EventType.NAN_GAP.value],  # abb in v1 kymflow conversion
             "transient_events": type_counts[EventType.TRANSIENT.value],
             "mean_duration": (sum(durations) / len(durations)) if durations else pd.NA,
         }
         return {key: values.get(key, pd.NA) for key in self.get_summary_columns()}
+
+    @classmethod
+    def get_pool_summary_columns(cls) -> tuple[str, ...]:
+        """Return scalar summary columns for event pool tables.
+
+        Returns:
+            Tuple of scalar summary column names in stable order.
+        """
+        return cls.get_summary_columns()
+
+    def get_pool_summary_values(self) -> dict[str, object]:
+        """Return scalar summary values for event pool tables.
+
+        Returns:
+            Mapping whose keys match :meth:`get_pool_summary_columns`.
+        """
+        return self.get_summary_values()
+
+    @classmethod
+    def get_pool_event_columns(cls) -> tuple[str, ...]:
+        """Return scalar per-event columns for collection event pool tables.
+
+        This is a flattened collection-pool/reporting view. Normal AcqImage
+        persistence does not use it: the authoritative event records remain in
+        ``result.summary['events']``.
+
+        Returns:
+            Tuple of flattened event column names.
+        """
+        base_columns = ("event_id", "event_type", "x0", "x1", "duration")
+        stat_columns: list[str] = []
+        for prefix in ("event", "pre", "post"):
+            for key in STAT_KEYS:
+                stat_columns.append(f"{prefix}_{key}")
+        return base_columns + tuple(stat_columns)
+
+    def get_pool_event_rows(self) -> tuple[dict[str, object], ...]:
+        """Return flattened scalar rows for stored events.
+
+        Returns:
+            Tuple of dictionaries, one per event. Empty when the analysis has
+            no events. Each dictionary has exactly the keys returned by
+            :meth:`get_pool_event_columns`.
+        """
+        return tuple(self._pool_event_row(event) for event in self.get_events())
+
+    @classmethod
+    def _pool_event_row(cls, event: AcqImageEvent) -> dict[str, object]:
+        """Return one flattened pool row for an event.
+
+        Args:
+            event: Source event record.
+
+        Returns:
+            Mapping with exactly :meth:`get_pool_event_columns` keys.
+        """
+        row: dict[str, object] = {
+            "event_id": int(event.id),
+            "event_type": str(event.event_type.value),
+            "x0": float(event.x0),
+            "x1": float(event.x1),
+            "duration": float(event.duration),
+        }
+        row.update(_pool_stats_values("event", event.event_stats))
+        row.update(_pool_stats_values("pre", event.pre_win_stats))
+        row.update(_pool_stats_values("post", event.post_win_stats))
+        return {column: row.get(column, pd.NA) for column in cls.get_pool_event_columns()}
 
     def load_json_dict(self, record: dict[str, Any]) -> None:
         """Load event analysis state from a JSON analysis record.
@@ -806,3 +876,34 @@ def _optional_float(value: Any) -> float | None:
     if value is None:
         return None
     return float(value)
+
+
+def _pool_optional_float(value: object) -> object:
+    """Return a scalar float or ``pandas.NA`` for pool table cells.
+
+    Args:
+        value: Optional numeric value.
+
+    Returns:
+        Float value when present, otherwise ``pandas.NA``.
+    """
+    if value is None:
+        return pd.NA
+    return float(value)
+
+
+def _pool_stats_values(prefix: str, stats: EventStats) -> dict[str, object]:
+    """Return flattened scalar pool cells for one event stats object.
+
+    Args:
+        prefix: Column-name prefix such as ``event``, ``pre``, or ``post``.
+        stats: Source window statistics.
+
+    Returns:
+        Mapping from ``{prefix}_{stat}`` to scalar cell values.
+    """
+    raw = stats.to_json_dict()
+    return {
+        f"{prefix}_{key}": int(raw[key]) if key == "n" else _pool_optional_float(raw[key])
+        for key in STAT_KEYS
+    }
