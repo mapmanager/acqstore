@@ -85,7 +85,7 @@ def test_exports_roi_analysis_and_csv_resource(
     roi = image.rois.create_rect_roi(name='analysis ROI')
     analysis = RadonVelocityAnalysis(channel=0, roi_id=roi.roi_id)
     analysis.result.summary = {'velocity_mean': 2.5}
-    analysis.result.table = pd.DataFrame({'time': [0.0, 1.0], 'velocity': [2.0, 3.0]})
+    analysis.result.table = pd.DataFrame({'time_s': [0.0, 1.0], 'velocity': [2.0, 3.0]})
     image.analysis_set.add(analysis)
     image.analysis_set._results_csv_loaded = True
     destination = tmp_path / 'analysis.ome.zarr'
@@ -111,6 +111,8 @@ def test_exports_roi_analysis_and_csv_resource(
     collection_tables = manifest.get('resources', {}).get('tables', [])
     assert {resource['id'] for resource in collection_tables} == {'velocity'}
     assert all((destination / resource['path']).is_file() for resource in collection_tables)
+    preset = json.loads((destination / collection_tables[0]['plot_config']['path']).read_text())
+    assert preset[0]['name'] == 'Velocity Default'
     velocity = pd.read_csv(destination / collection_tables[0]['path'])
     assert set(velocity['acq_image_id']) == {member['id']}
     assert set(velocity['roi_id']) == {roi_id}
@@ -147,7 +149,7 @@ def test_analysis_instances_share_native_combined_type_table(
     for channel, roi_id, value in ((0, first_roi.roi_id, 2.0), (1, second_roi.roi_id, 4.0)):
         analysis = RadonVelocityAnalysis(channel=channel, roi_id=roi_id)
         analysis.result.summary = {'velocity_mean': value}
-        analysis.result.table = pd.DataFrame({'time': [0.0], 'velocity': [value]})
+        analysis.result.table = pd.DataFrame({'time_s': [0.0], 'velocity': [value]})
         image.analysis_set.add(analysis)
     image.analysis_set._results_csv_loaded = True
     destination = tmp_path / 'combined-analysis.ome.zarr'
@@ -276,6 +278,7 @@ def test_exports_summary_only_analysis_without_csv_resource(
     assert len(analyses) == 1
     assert analyses[0]['summary'] == {'velocity_mean': 2.5}
     assert 'resources' not in analyses[0]
+    assert 'plot_config' not in analyses[0]
 
 
 def test_exports_collection_event_table_with_no_events_and_event_rows(
@@ -321,6 +324,9 @@ def test_exports_collection_event_table_with_no_events_and_event_rows(
     event_resources = [resource for resource in collection_tables if resource['id'] == 'event']
     assert len(event_resources) == 1
     assert event_resources[0]['path'] == 'tables/event.csv'
+    preset = json.loads((destination / event_resources[0]['plot_config']['path']).read_text())
+    assert preset[0]['name'] == 'Event Default'
+    assert preset[0]['state']['plots'][0]['yColumn'] == 'duration'
     event_table = pd.read_csv(destination / event_resources[0]['path'])
     analyzed = event_table.loc[event_table['event_row_type'] != 'not_analyzed']
     assert set(analyzed['event_row_type']) == {'no_events', 'event'}

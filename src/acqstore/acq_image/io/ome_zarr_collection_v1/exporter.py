@@ -22,6 +22,7 @@ import pandas as pd
 
 from acqstore.acq_image.roi import LineROI, RectROI
 
+from .plot_config_templates import NICEPOOL_TEMPLATES, PLOTLY_TEMPLATES
 from .validator import get_schema_path, validate_collection
 
 if TYPE_CHECKING:
@@ -303,6 +304,11 @@ class AcqStoreOmeZarrImageExporter:
                     'path': csv_path,
                 }
             ]
+        template = PLOTLY_TEMPLATES.get(str(analysis.key.analysis_name))
+        if csv_path is not None and template is not None:
+            relative = Path('analysis') / self._image_id / 'plots' / f'{analysis_id}.plotly.json'
+            self._write_json(self._root / relative, template)
+            document['plot_config'] = {'media_type': 'application/json', 'path': relative.as_posix()}
         return document
 
     def _export_reference(self, acq_image: AcqImage) -> dict[str, str] | None:
@@ -418,12 +424,12 @@ class AcqStoreOmeZarrImageExporter:
         return value
 
     @staticmethod
-    def _write_json(path: Path, document: dict[str, Any]) -> None:
+    def _write_json(path: Path, document: dict[str, Any] | list[dict[str, Any]]) -> None:
         """Write one deterministic UTF-8 JSON document.
 
         Args:
             path: Destination file path.
-            document: JSON-compatible object.
+            document: JSON-compatible manifest object or plot-definition array.
 
         Returns:
             None.
@@ -564,7 +570,7 @@ class AcqStoreOmeZarrCollectionExporter:
         acq_image_list: AcqImageList,
         staged: Path,
         table_identity: dict[tuple[str, int], str],
-    ) -> list[dict[str, str]]:
+    ) -> list[dict[str, Any]]:
         """Write non-empty generic collection-level CSV resources.
 
         Args:
@@ -574,7 +580,7 @@ class AcqStoreOmeZarrCollectionExporter:
         Returns:
             Generic CSV descriptors for ``collection.json``.
         """
-        resources: list[dict[str, str]] = []
+        resources: list[dict[str, Any]] = []
         velocity_pool = acq_image_list.velocity_analysis_pool
         velocity = velocity_pool.get_dataframe()
         velocity_columns = tuple(column for column, _, _ in velocity_pool.get_analysis_column_specs())
@@ -617,6 +623,14 @@ class AcqStoreOmeZarrCollectionExporter:
                     'path': relative.as_posix(),
                 }
             )
+            template = NICEPOOL_TEMPLATES.get(resource_id)
+            if template is not None:
+                plot_relative = Path('tables') / f'{resource_id}.nicepool.json'
+                AcqStoreOmeZarrImageExporter._write_json(staged / plot_relative, template)
+                resources[-1]['plot_config'] = {
+                    'media_type': 'application/json',
+                    'path': plot_relative.as_posix(),
+                }
         return resources
 
     @staticmethod

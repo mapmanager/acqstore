@@ -8,16 +8,14 @@ not replace independent OME-NGFF image validation.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import sys
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-try:
-    from jsonschema import Draft202012Validator, FormatChecker
-except ImportError as exc:  # pragma: no cover
-    raise SystemExit("Install the 'jsonschema' package to run this validator.") from exc
+from jsonschema import Draft202012Validator, FormatChecker
 
 
 class ConformanceError(ValueError):
@@ -96,6 +94,8 @@ def resolve_existing(root: Path, relative: str, label: str) -> Path:
         ConformanceError: If the resource does not exist.
     """
     path = root / relative
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise ConformanceError(f"Resource escapes collection root: {relative}")
     if not path.exists():
         raise ConformanceError(f"Missing {label}: {relative}")
     return path
@@ -120,6 +120,66 @@ def schema_validate(validator: Draft202012Validator, value: Any, label: str) -> 
         error = errors[0]
         location = "/".join(str(part) for part in error.absolute_path) or "<root>"
         raise ConformanceError(f"Schema error in {label} at {location}: {error.message}")
+
+
+def _validate_plot_config(
+    root: Path,
+    owner: dict[str, Any],
+    resources: list[dict[str, Any]],
+    schema: dict[str, Any],
+    kind: str,
+) -> None:
+    """Validate a declared companion and its references to CSV headers.
+
+    Args:
+        root: Collection root.
+        owner: Table descriptor or analysis envelope declaring the companion.
+        resources: CSV resources available to the plot.
+        schema: Canonical schema including plot payload definitions.
+        kind: Payload definition, ``nicePoolConfig`` or ``plotlyConfig``.
+
+    Raises:
+        ConformanceError: If the payload or a CSV reference is invalid.
+    """
+    link = owner.get('plot_config')
+    if link is None:
+        return
+    path = resolve_existing(root, link['path'], 'plot config')
+    try:
+        payload = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        raise ConformanceError(f'Cannot read plot config {path}: {exc}') from exc
+    payload_schema = {key: value for key, value in schema.items() if key != 'oneOf'}
+    payload_schema['$ref'] = f'#/$defs/{kind}'
+    schema_validate(Draft202012Validator(payload_schema), payload, link['path'])
+    require_unique([item['name' if kind == 'nicePoolConfig' else 'id'] for item in payload], 'plot config names/IDs')
+    if not resources:
+        raise ConformanceError(f'Plot config requires a CSV resource: {path}')
+    headers: dict[str, set[str]] = {}
+    for resource in resources:
+        csv_path = resolve_existing(root, resource['path'], 'plot CSV resource')
+        try:
+            with csv_path.open(encoding='utf-8', newline='') as stream:
+                headers[resource['id']] = set(next(csv.reader(stream)))
+        except (OSError, UnicodeError, StopIteration, csv.Error) as exc:
+            raise ConformanceError(f'Cannot read CSV header {csv_path}: {exc}') from exc
+    for item in payload:
+        if kind == 'nicePoolConfig':
+            columns = headers[resources[0]['id']]
+            references = set()
+            for plot in item['state'].get('plots', []):
+                references.update(plot.get(key) for key in ('xColumn', 'yColumn', 'groupColumn', 'colorColumn'))
+                references.update(plot.get('preFilters', {}))
+        else:
+            source = item['source']
+            if source['analysisName'] != owner['type'] or source['resource'] not in headers:
+                raise ConformanceError(f'Plot source does not match analysis CSV: {path}')
+            columns = headers[source['resource']]
+            references = set(item['data'].values())
+            require_unique([overlay['id'] for overlay in item.get('overlays', [])], 'overlay IDs')
+        missing = references - {None, ''} - columns
+        if missing:
+            raise ConformanceError(f'Plot config {path} references missing CSV columns: {sorted(missing)}')
 
 
 def validate_collection(root: Path, schema_path: Path) -> None:
@@ -150,6 +210,7 @@ def validate_collection(root: Path, schema_path: Path) -> None:
     require_unique([resource["id"] for resource in collection_tables], "collection table resource IDs")
     for resource in collection_tables:
         resolve_existing(root, resource["path"], "collection CSV resource")
+        _validate_plot_config(root, resource, [resource], schema, "nicePoolConfig")
 
     for member in members:
         image_id = member["id"]
@@ -199,6 +260,7 @@ def validate_collection(root: Path, schema_path: Path) -> None:
                 )
                 for resource in resources:
                     resolve_existing(root, resource["path"], "analysis CSV resource")
+                _validate_plot_config(root, analysis, resources, schema, "plotlyConfig")
 
         reference_link = member.get("reference_image")
         if reference_link is not None:

@@ -20,6 +20,7 @@ source = { editable = "." }
 dependencies = [
     { name = "bioio-ome-zarr" },
     { name = "czifile" },
+    { name = "jsonschema" },
     { name = "nd2" },
     { name = "numpy" },
     { name = "oirfile" },
@@ -50,7 +51,6 @@ nwb-remote = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "jsonschema" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
@@ -69,6 +69,7 @@ docs = [
 requires-dist = [
     { name = "bioio-ome-zarr", specifier = ">=3.5.1" },
     { name = "czifile", specifier = ">=2026.4.11" },
+    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "hdmf-zarr", marker = "extra == 'nwb'", specifier = ">=0.14.0,<0.15" },
     { name = "nd2", specifier = ">=0.11.3" },
     { name = "numpy", specifier = ">=2.4.4" },
@@ -94,7 +95,6 @@ provides-extras = ["nwb", "nwb-remote"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "pytest", specifier = ">=8.4.2" },
     { name = "pytest-cov", specifier = ">=7.0.0" },
     { name = "ruff", specifier = ">=0.15.11" },

@@ -10,6 +10,387 @@
     { "$ref": "#/$defs/referenceImageDocument" }
   ],
   "$defs": {
+    "plotConfigLink": {
+      "type": "object",
+      "properties": {
+        "media_type": {
+          "const": "application/json"
+        },
+        "path": {
+          "$ref": "#/$defs/relativePath"
+        }
+      },
+      "required": [
+        "media_type",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "collectionTableResource": {
+      "type": "object",
+      "required": [
+        "id",
+        "media_type",
+        "path"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "media_type": {
+          "const": "text/csv"
+        },
+        "path": {
+          "$ref": "#/$defs/relativePath"
+        },
+        "plot_config": {
+          "$ref": "#/$defs/plotConfigLink"
+        }
+      },
+      "additionalProperties": false
+    },
+    "xyOverlay": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "object",
+          "properties": {
+            "summary": {
+              "const": "peak_events"
+            }
+          },
+          "required": [
+            "summary"
+          ],
+          "additionalProperties": false
+        },
+        "presentation": {
+          "type": "object",
+          "properties": {
+            "seriesName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "mode": {
+              "const": "markers"
+            },
+            "color": {
+              "type": "string",
+              "minLength": 1
+            },
+            "size": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "seriesName",
+            "mode",
+            "color",
+            "size"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "source",
+        "presentation"
+      ],
+      "additionalProperties": false
+    },
+    "xyPlot": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "object",
+          "properties": {
+            "analysisName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "resource": {
+              "const": "table"
+            }
+          },
+          "required": [
+            "analysisName",
+            "resource"
+          ],
+          "additionalProperties": false
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "xColumn": {
+              "type": "string",
+              "minLength": 1
+            },
+            "yColumn": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "xColumn",
+            "yColumn"
+          ],
+          "additionalProperties": false
+        },
+        "presentation": {
+          "type": "object",
+          "properties": {
+            "xLinkGroup": {
+              "const": "time"
+            },
+            "xLabel": {
+              "type": "string",
+              "minLength": 1
+            },
+            "yLabel": {
+              "type": "string",
+              "minLength": 1
+            },
+            "seriesName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "mode": {
+              "enum": [
+                "lines",
+                "markers",
+                "lines+markers"
+              ]
+            }
+          },
+          "required": [
+            "xLinkGroup",
+            "xLabel",
+            "yLabel",
+            "seriesName",
+            "mode"
+          ],
+          "additionalProperties": false
+        },
+        "overlays": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/xyOverlay"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "source",
+        "data",
+        "presentation"
+      ],
+      "additionalProperties": false
+    },
+    "plotlyConfig": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/xyPlot"
+      }
+    },
+    "nicePoolPlot": {
+      "type": "object",
+      "properties": {
+        "useAbsoluteValue": {
+          "type": "boolean"
+        },
+        "showRaw": {
+          "type": "boolean"
+        },
+        "showMean": {
+          "type": "boolean"
+        },
+        "showErrorBars": {
+          "type": "boolean"
+        },
+        "showLegend": {
+          "type": "boolean"
+        },
+        "showPlotlyToolbar": {
+          "type": "boolean"
+        },
+        "showHover": {
+          "type": "boolean"
+        },
+        "showAxes": {
+          "type": "boolean"
+        },
+        "showHorizontalGrid": {
+          "type": "boolean"
+        },
+        "showVerticalGrid": {
+          "type": "boolean"
+        },
+        "swarmJitterAmount": {
+          "type": "number"
+        },
+        "swarmGroupOffset": {
+          "type": "number"
+        },
+        "jitterSeed": {
+          "type": "number"
+        },
+        "histogramBins": {
+          "type": "number"
+        },
+        "pointSize": {
+          "type": "number"
+        },
+        "cvEpsilon": {
+          "type": "number"
+        },
+        "plotType": {
+          "enum": [
+            "scatter",
+            "swarm",
+            "box",
+            "violin",
+            "histogram",
+            "cumulativeHistogram"
+          ]
+        },
+        "dataLevel": {
+          "enum": [
+            "source",
+            "aggregate"
+          ]
+        },
+        "aggregateStatistic": {
+          "enum": [
+            "mean",
+            "median",
+            "std",
+            "sem",
+            "min",
+            "max",
+            "cv",
+            "count"
+          ]
+        },
+        "preFilters": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "xColumn": {
+          "type": "string",
+          "minLength": 1
+        },
+        "yColumn": {
+          "type": "string",
+          "minLength": 1
+        },
+        "groupColumn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "colorColumn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removeValuesThreshold": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "errorBarType": {
+          "enum": [
+            "std",
+            "sem"
+          ]
+        },
+        "legendPosition": {
+          "enum": [
+            "bottom",
+            "right",
+            "top",
+            "left"
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "nicePoolConfig": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "enum": [
+                  "1x1",
+                  "1x2",
+                  "2x1",
+                  "2x2"
+                ]
+              },
+              "activePlotIndex": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3
+              },
+              "plots": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "$ref": "#/$defs/nicePoolPlot"
+                }
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "name",
+          "state"
+        ],
+        "additionalProperties": false
+      }
+    },
     "opaqueId": {
       "type": "string",
       "minLength": 1,
@@ -85,7 +466,7 @@
       "properties": {
         "tables": {
           "type": "array",
-          "items": { "$ref": "#/$defs/csvResource" }
+          "items": { "$ref": "#/$defs/collectionTableResource" }
         }
       },
       "additionalProperties": false
@@ -217,6 +598,7 @@
         "type": { "type": "string", "minLength": 1 },
         "roi_id": { "$ref": "#/$defs/roiId" },
         "channel": { "type": "integer", "minimum": 0 },
+        "plot_config": { "$ref": "#/$defs/plotConfigLink" },
         "parameters": { "$ref": "#/$defs/jsonObject" },
         "summary": { "$ref": "#/$defs/jsonObject" },
         "resources": {

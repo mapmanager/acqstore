@@ -1,0 +1,78 @@
+"""Collection v1 plot config templates for NicePool and Plotly.
+
+Defaults live here; consumers load the declared JSON companions. Peak-event
+overlay execution belongs to the viewer, not this producer.
+"""
+
+from typing import Any
+
+NICEPOOL_TEMPLATES: dict[str, list[dict[str, Any]]] = {
+    'velocity': [
+        {
+            'name': 'Velocity Default',
+            'state': {'layout': '1x1', 'plots': [{'plotType': 'swarm', 'yColumn': 'velocity_mean', 'groupColumn': 'grandparent'}]},
+        }
+    ],
+    'sum_intensity': [
+        {
+            'name': 'Diameter Default',
+            'state': {'layout': '1x1', 'plots': [{'plotType': 'scatter', 'xColumn': 'onset_time_sec', 'yColumn': 'peak_value'}]},
+        }
+    ],
+    'event': [
+        {
+            'name': 'Event Default',
+            'state': {'layout': '1x1', 'plots': [{'plotType': 'swarm', 'yColumn': 'duration', 'groupColumn': 'grandparent'}]},
+        }
+    ],
+}
+
+PLOTLY_TEMPLATES: dict[str, list[dict[str, Any]]] = {
+    'radon_velocity': [
+        {
+            'id': 'velocity-over-time',
+            'title': 'Velocity over time',
+            'source': {'analysisName': 'radon_velocity', 'resource': 'table'},
+            'data': {'xColumn': 'time_s', 'yColumn': 'velocity'},
+            'presentation': {'xLinkGroup': 'time', 'xLabel': 'Time (s)', 'yLabel': 'Velocity', 'seriesName': 'Velocity', 'mode': 'lines'},
+        }
+    ],
+    'sum_intensity': [
+        {
+            'id': 'sum-intensity-over-time',
+            'title': 'Sum intensity over time',
+            'source': {'analysisName': 'sum_intensity', 'resource': 'table'},
+            'data': {'xColumn': 'time_sec', 'yColumn': 'df_f_signal'},
+            'presentation': {
+                'xLinkGroup': 'time',
+                'xLabel': 'Time (s)',
+                'yLabel': 'ΔF/F',
+                'seriesName': 'Sum intensity ΔF/F',
+                'mode': 'lines',
+            },
+            'overlays': [
+                {
+                    'id': 'detected-peaks',
+                    'title': 'Detected peaks',
+                    'source': {'summary': 'peak_events'},
+                    'presentation': {'seriesName': 'Detected peaks', 'mode': 'markers', 'color': '#ffb44c', 'size': 8},
+                }
+            ],
+        }
+    ],
+    'diameter': [
+        {
+            'id': 'diameter-over-time',
+            'title': 'Diameter over time',
+            'source': {'analysisName': 'diameter', 'resource': 'table'},
+            'data': {'xColumn': 'time_s', 'yColumn': 'diameter_um_filt'},
+            'presentation': {
+                'xLinkGroup': 'time',
+                'xLabel': 'Time (s)',
+                'yLabel': 'Diameter (um)',
+                'seriesName': 'Diameter',
+                'mode': 'lines',
+            },
+        }
+    ],
+}

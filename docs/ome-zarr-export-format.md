@@ -32,7 +32,7 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** ar
 
 ## 1. Scope and authority boundary
 
-AcqStore OME-Zarr Collection v1 is an additive discovery and scientific-metadata layer for a collection of independently valid OME-Zarr images. It defines four JSON documents and links to CSV resources.
+AcqStore OME-Zarr Collection v1 is an additive discovery and scientific-metadata layer for a collection of independently valid OME-Zarr images. It defines four manifest document kinds, CSV resources, and optional JSON plot companions.
 
 This specification **does not define, replace, modify, or override OME-Zarr/OME-NGFF image saving semantics**. OME-NGFF remains the sole authority for pixels, arrays, pyramid levels, axes, coordinate transformations, chunks, codecs, and all other OME-NGFF metadata. Every primary and reference image linked by this specification MUST remain a valid, independently openable OME-Zarr image. A generic OME-NGFF reader MAY ignore every AcqStore resource.
 
@@ -88,7 +88,7 @@ Each `members[]` object has:
 | `reference_image` | optional | First-class reference-image link; see section 8. |
 | `summary` | optional | Untyped, denormalized discovery object. Never authoritative for OME-NGFF interpretation. |
 
-Collection-level `resources.tables[]` are generic CSV links. Each has a stable `id`, `media_type` equal to `text/csv`, and an explicit `path`. V1 assigns no domain semantics or column schema to tables such as velocity or sum-intensity pools. Consumers use application knowledge to interpret them.
+Collection-level `resources.tables[]` are generic CSV links. Each has a stable `id`, `media_type` equal to `text/csv`, and an explicit `path`. V1 assigns no domain semantics or column schema to tables such as velocity or sum-intensity pools. Optional `plot_config` companions declare how to plot their columns. Full column schemas and human-readable column labels remain deferred.
 
 The AcqStore exporter writes a pool table only when that pool contains at least
 one completed analysis result. Its exported pool tables include
@@ -182,6 +182,36 @@ A conforming collection MUST satisfy all of the following:
 5. ROI relational constraints, including exclusive rectangle stops, hold.
 
 Unknown properties are rejected in typed v1 structures. Extensible scientific or producer-specific data belongs only in the explicitly untyped objects.
+
+### Optional plot-config companions (compatible v1 extension)
+
+Each collection table entry and analysis entry MAY include a `plot_config`
+object with exactly `media_type: "application/json"` and a collection-root-relative
+`path`. CSV `resources` remain CSV-only. Links are optional; clients MUST follow
+declared links and MUST NOT infer filenames or substitute hardcoded defaults.
+
+Collection companions contain `NicePoolPresetDefinition[]`; the first definition
+is the default. The exporter writes `tables/{id}.nicepool.json` for eligible
+velocity, sum-intensity, and event tables. Defaults are Velocity Default
+(`velocity_mean` grouped by `grandparent`, swarm), Diameter Default
+(`onset_time_sec` versus `peak_value`, scatter), and Event Default (`duration`
+grouped by `grandparent`, swarm).
+
+Analysis companions contain current `XYPlotSpec[]`, including overlay descriptors.
+The exporter writes `analysis/{image_id}/plots/{analysis_id}.plotly.json` for each
+eligible radon_velocity, sum_intensity, or diameter instance. Instances retain
+shared CSVs by image/type while configs have distinct paths. Summary-only
+instances have no plot companion. `summary.peak_events` overlay execution stays
+in the viewer; scientific parameters and summaries remain free-form and unchanged.
+
+The packaged JSON Schema validates companion payload shapes as well as strict
+manifest objects. Collection validation checks companion existence, source
+resources, and every referenced CSV column (including NicePool grouping, color,
+and prefilter columns). Missing columns fail export rather than silently omitting
+a matching template. Templates live in `plot_config_templates.py`, searchable as
+“Collection v1 plot config templates”. Output is validated in staging before
+replacing an existing destination. `jsonschema` is a runtime dependency because
+export invokes this validation.
 
 ## 11. Deferred from v1
 
