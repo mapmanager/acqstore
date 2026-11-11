@@ -76,8 +76,8 @@ cd /Users/cudmore/Sites/cs_project/acqstore
 # source_path="/absolute/path/to/acquisition-folder-or-manifest.csv"
 # output_path="/tmp/acqstore-plot-smoke.ome.zarr"
 
-source_path = "/Users/cudmore/data/declan-manuscript-2026/data/stall-analysis/declan-stall-v2/declan-random-v1.csv"
-output_path = "/Users/cudmore/data/declan-manuscript-2026/output-zarr/acqstore-plot-smoke.ome.zarr"
+source_path="/Users/cudmore/data/declan-manuscript-2026/data/stall-analysis/declan-stall-v2/declan-random-v1.csv"
+output_path="/Users/cudmore/data/declan-manuscript-2026/output-zarr/acqstore-plot-smoke.ome.zarr"
 
 uv run python scripts/ome_zarr/try_ome_zarr_collection_v1_export.py \
   "$source_path" "$output_path" --name "Plot config smoke test"
