@@ -12,9 +12,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, ClassVar
 
 import pandas as pd
+from pydantic import BaseModel, ConfigDict
 
 from acqstore.acq_image.analysis.data_provider import AnalysisDataProvider
 from acqstore.acq_image.analysis.model import (
@@ -22,8 +23,7 @@ from acqstore.acq_image.analysis.model import (
     AnalysisResult,
     AnalysisRunContext,
     BaseAnalysis,
-    DetectionParamSchema,
-    DetectionValueType,
+    detection_field,
 )
 from acqstore.acq_image.analysis.registry import register_analysis_class
 
@@ -445,6 +445,19 @@ class AcqImageEventStore:
         return cls(events)
 
 
+class EventDetectionParams(BaseModel):
+    """Detection parameters for event analysis."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pre_post_win_sec: float = detection_field(
+        DEFAULT_PRE_POST_WIN_SEC,
+        description="Window width used before and after each event for derived statistics.",
+        display_name="Pre/post window",
+        unit="s",
+    )
+
+
 @register_analysis_class
 class EventAnalysis(BaseAnalysis):
     """Event interval analysis dependent on Radon velocity plot data."""
@@ -467,16 +480,7 @@ class EventAnalysis(BaseAnalysis):
     )
     exclusive_group = None
     depends_on = (RADON_VELOCITY_ANALYSIS_NAME,)
-    detection_schema = (
-        DetectionParamSchema(
-            name="pre_post_win_sec",
-            display_name="Pre/post window",
-            value_type=DetectionValueType.FLOAT,
-            default=DEFAULT_PRE_POST_WIN_SEC,
-            description="Window width used before and after each event for derived statistics.",
-            unit="s",
-        ),
-    )
+    detection_params_model: ClassVar[type[BaseModel]] = EventDetectionParams
 
     def __init__(
         self,

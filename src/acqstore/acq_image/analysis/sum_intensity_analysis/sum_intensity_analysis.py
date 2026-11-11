@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+from typing import ClassVar, Literal
+
 import numpy as np
 import pandas as pd
+from pydantic import BaseModel, ConfigDict
 
 from acqstore.acq_image.analysis.data_provider import AnalysisDataProvider
 from acqstore.acq_image.analysis.model import (
     AnalysisPlotData,
     AnalysisResult,
     AnalysisRunContext,
+    AnalysisTableColumn,
     BaseAnalysis,
     DetectionParamCategory,
-    DetectionParamSchema,
-    DetectionValueType,
+    detection_field,
 )
 from acqstore.acq_image.analysis.registry import register_analysis_class
 from acqstore.acq_image.analysis.sum_intensity_analysis.sum_intensity_core import (
@@ -23,6 +26,7 @@ from acqstore.acq_image.analysis.sum_intensity_analysis.sum_intensity_core impor
     PeakWidthLevel,
     ResultPoints,
     ResultTrace,
+    SUM_INTENSITY_TABLE_COLUMNS,
     SumIntensityEventPointKey,
     SumIntensitySummaryKey,
     SumIntensityTraceKey,
@@ -43,6 +47,158 @@ from acqstore.acq_image.analysis.sum_intensity_analysis.sum_intensity_presets im
 )
 
 
+_SUM_INTENSITY_DETECTION_SOURCE = Literal[
+    "sum_intensity",
+    "norm_sum_intensity",
+    "filtered_norm_sum_intensity",
+    "detrended_norm_sum_intensity",
+    "df_f_signal",
+]
+
+
+class SumIntensityDetectionParams(BaseModel):
+    """Detection parameters for sum-intensity analysis."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    window_radius_points: int = detection_field(
+        6,
+        description="Radius around each time row used for rolling row-sum averaging.",
+        display_name="Window Radius",
+        unit="points",
+        category=DetectionParamCategory.PREPROCESSING,
+    )
+    filter_method: Literal["none", "median"] = detection_field(
+        "median",
+        description="Optional pre-detection trace filter applied to normalized intensity.",
+        display_name="Filter Method",
+        category=DetectionParamCategory.PREPROCESSING,
+    )
+    median_filter_kernel_points: int = detection_field(
+        3,
+        description="Median filter kernel size in time points. Even values are rounded up.",
+        display_name="Median Filter Kernel",
+        unit="points",
+        methods=("median",),
+        category=DetectionParamCategory.PREPROCESSING,
+    )
+    detrend_method: Literal["none", "single_exponential"] = detection_field(
+        "single_exponential",
+        description="Optional bleach-trend removal before detection.",
+        display_name="Detrend Method",
+        category=DetectionParamCategory.PREPROCESSING,
+    )
+    baseline_method: Literal["percentile", "manual"] = detection_field(
+        "percentile",
+        description="Method used to estimate scalar F0 for delta-F over F0.",
+        display_name="F0 Baseline Method",
+        category=DetectionParamCategory.PREPROCESSING,
+    )
+    baseline_percentile: float = detection_field(
+        20.0,
+        description="Percentile of the filtered and detrended trace used as F0.",
+        display_name="F0 Baseline Percentile",
+        unit="percentile",
+        methods=("percentile",),
+        category=DetectionParamCategory.PREPROCESSING,
+    )
+    manual_f0_baseline: float = detection_field(
+        1.0,
+        description=(
+            "User-supplied scalar F0 used when baseline_method is manual. "
+            "Units are the same as the filtered/detrended normalized intensity trace."
+        ),
+        display_name="Manual F0 Baseline",
+        methods=("manual",),
+        category=DetectionParamCategory.PREPROCESSING,
+    )
+    baseline_window_ms: float = detection_field(
+        100.0,
+        description=(
+            "Backward window before each detected onset used to calculate "
+            "event-local baseline_mean, baseline_std, and prominence."
+        ),
+        display_name="Baseline Window",
+        unit="ms",
+        category=DetectionParamCategory.PREPROCESSING,
+    )
+    baseline_min_value: float = detection_field(
+        1e-12,
+        description="Small positive floor used to avoid division by zero in df/f0.",
+        display_name="F0 Minimum Value",
+        visible=False,
+        category=DetectionParamCategory.PREPROCESSING,
+    )
+    detection_method: Literal["derivative_threshold", "absolute_threshold"] = detection_field(
+        "derivative_threshold",
+        description="Peak onset detector.",
+        display_name="Detection Method",
+        category=DetectionParamCategory.PEAK_DETECTION,
+    )
+    polarity: Literal["positive", "negative"] = detection_field(
+        "positive",
+        description="Expected peak polarity in the detection signal.",
+        display_name="Polarity",
+        category=DetectionParamCategory.PEAK_DETECTION,
+    )
+    detection_source: _SUM_INTENSITY_DETECTION_SOURCE = detection_field(
+        SumIntensityTraceKey.DF_F_SIGNAL.value,
+        description=(
+            "Continuous trace used for onset detection. Derivative-threshold "
+            "detection uses the time derivative of this selected trace."
+        ),
+        display_name="Detection Source",
+        category=DetectionParamCategory.PEAK_DETECTION,
+    )
+    absolute_threshold: float = detection_field(
+        0.0,
+        description="Detection-signal threshold used by absolute_threshold detection.",
+        display_name="Absolute Threshold",
+        methods=("absolute_threshold",),
+        category=DetectionParamCategory.PEAK_DETECTION,
+    )
+    derivative_threshold_per_sec: float = detection_field(
+        3.0,
+        description="Derivative threshold in selected detection-source units per second.",
+        display_name="Derivative Threshold",
+        unit="1/s",
+        methods=("derivative_threshold",),
+        category=DetectionParamCategory.PEAK_DETECTION,
+    )
+    refractory_period_ms: float = detection_field(
+        10.0,
+        description="Minimum accepted onset-to-onset interval.",
+        display_name="Refractory Period",
+        unit="ms",
+        category=DetectionParamCategory.PEAK_DETECTION,
+    )
+    peak_search_window_ms: float = detection_field(
+        50.0,
+        description="Forward search window used to refine peak index after onset.",
+        display_name="Peak Search Window",
+        unit="ms",
+        category=DetectionParamCategory.PEAK_DETECTION,
+    )
+    width_search_window_ms: float = detection_field(
+        750.0,
+        description=(
+            "Maximum forward search from the refined peak to find falling-side "
+            "fractional width crossings. Missing crossings within this window "
+            "are stored as level-crossing failures."
+        ),
+        display_name="Width Search Window",
+        unit="ms",
+        category=DetectionParamCategory.PEAK_DETECTION,
+    )
+    level_fractions: str = detection_field(
+        "0.1,0.2,0.5,0.8,0.9",
+        description="Comma-separated peak-amplitude fractions for width measurements.",
+        display_name="Level Fractions",
+        visible=False,
+        category=DetectionParamCategory.PEAK_DETECTION,
+    )
+
+
 @register_analysis_class
 class SumIntensityAnalysis(BaseAnalysis):
     """Measure normalized line intensity and detect peaks/events.
@@ -57,7 +213,7 @@ class SumIntensityAnalysis(BaseAnalysis):
         channel: Zero-based channel index for analysis.
         roi_id: ROI identifier for analysis.
         detection_params: Optional detection parameters. Missing values are
-            filled from ``detection_schema`` defaults.
+            filled from ``detection_params_model`` defaults.
     """
 
     analysis_name = "sum_intensity"
@@ -85,191 +241,54 @@ class SumIntensityAnalysis(BaseAnalysis):
         "peak_amplitude_median",
         "errors",
     )
-    detection_schema = (
-        DetectionParamSchema(
-            name="window_radius_points",
-            display_name="Window Radius",
-            value_type=DetectionValueType.INT,
-            default=6,
-            unit="points",
-            description="Radius around each time row used for rolling row-sum averaging.",
-            category=DetectionParamCategory.PREPROCESSING,
-        ),
-        DetectionParamSchema(
-            name="filter_method",
-            display_name="Filter Method",
-            value_type=DetectionValueType.ENUM,
-            default="median",
-            choices=("none", "median"),
-            description="Optional pre-detection trace filter applied to normalized intensity.",
-            category=DetectionParamCategory.PREPROCESSING,
-        ),
-        DetectionParamSchema(
-            name="median_filter_kernel_points",
-            display_name="Median Filter Kernel",
-            value_type=DetectionValueType.INT,
-            default=3,
-            unit="points",
-            description="Median filter kernel size in time points. Even values are rounded up.",
-            methods=("median",),
-            category=DetectionParamCategory.PREPROCESSING,
-        ),
-        DetectionParamSchema(
-            name="detrend_method",
-            display_name="Detrend Method",
-            value_type=DetectionValueType.ENUM,
-            default="single_exponential",
-            choices=("none", "single_exponential"),
-            description="Optional bleach-trend removal before detection.",
-            category=DetectionParamCategory.PREPROCESSING,
-        ),
-        DetectionParamSchema(
-            name="baseline_method",
-            display_name="F0 Baseline Method",
-            value_type=DetectionValueType.ENUM,
-            default="percentile",
-            choices=("percentile", "manual"),
-            description="Method used to estimate scalar F0 for delta-F over F0.",
-            category=DetectionParamCategory.PREPROCESSING,
-        ),
-        DetectionParamSchema(
-            name="baseline_percentile",
-            display_name="F0 Baseline Percentile",
-            value_type=DetectionValueType.FLOAT,
-            default=20.0,
-            unit="percentile",
-            description="Percentile of the filtered and detrended trace used as F0.",
-            methods=("percentile",),
-            category=DetectionParamCategory.PREPROCESSING,
-        ),
-        DetectionParamSchema(
-            name="manual_f0_baseline",
-            display_name="Manual F0 Baseline",
-            value_type=DetectionValueType.FLOAT,
-            default=1.0,
+    detection_params_model: ClassVar[type[BaseModel]] = SumIntensityDetectionParams
+    table_column_schema: ClassVar[tuple[AnalysisTableColumn, ...]] = tuple(
+        AnalysisTableColumn(
+            name=name,
             description=(
-                "User-supplied scalar F0 used when baseline_method is manual. "
-                "Units are the same as the filtered/detrended normalized intensity trace."
+                "Time from ROI start."
+                if name == "time_sec"
+                else "Delta-F over F0 signal."
+                if name == "df_f_signal"
+                else "Time derivative of df/f0."
+                if name == "d_df_f_signal"
+                else "Normalized mean line intensity."
+                if name == "norm_sum_intensity"
+                else "Spatial row sum."
+                if name == "sum_intensity"
+                else ""
             ),
-            methods=("manual",),
-            category=DetectionParamCategory.PREPROCESSING,
-        ),
-        DetectionParamSchema(
-            name="baseline_window_ms",
-            display_name="Baseline Window",
-            value_type=DetectionValueType.FLOAT,
-            default=100.0,
-            unit="ms",
-            description=(
-                "Backward window before each detected onset used to calculate "
-                "event-local baseline_mean, baseline_std, and prominence."
+            unit=(
+                "s"
+                if name == "time_sec"
+                else "1/s"
+                if name == "d_df_f_signal"
+                else "fraction"
+                if name == "df_f_signal"
+                else "image intensity"
+                if name
+                in {
+                    "sum_intensity",
+                    "norm_sum_intensity",
+                    "filtered_norm_sum_intensity",
+                    "detrended_norm_sum_intensity",
+                    "f0_baseline",
+                }
+                else None
             ),
-            category=DetectionParamCategory.PREPROCESSING,
-        ),
-        DetectionParamSchema(
-            name="baseline_min_value",
-            display_name="F0 Minimum Value",
-            value_type=DetectionValueType.FLOAT,
-            default=1e-12,
-            description="Small positive floor used to avoid division by zero in df/f0.",
-            visible=False,
-            category=DetectionParamCategory.PREPROCESSING,
-        ),
-        DetectionParamSchema(
-            name="detection_method",
-            display_name="Detection Method",
-            value_type=DetectionValueType.ENUM,
-            default="derivative_threshold",
-            choices=("derivative_threshold", "absolute_threshold"),
-            description="Peak onset detector.",
-            category=DetectionParamCategory.PEAK_DETECTION,
-        ),
-        DetectionParamSchema(
-            name="polarity",
-            display_name="Polarity",
-            value_type=DetectionValueType.ENUM,
-            default="positive",
-            choices=("positive", "negative"),
-            description="Expected peak polarity in the detection signal.",
-            category=DetectionParamCategory.PEAK_DETECTION,
-        ),
-        DetectionParamSchema(
-            name="detection_source",
-            display_name="Detection Source",
-            value_type=DetectionValueType.ENUM,
-            default=SumIntensityTraceKey.DF_F_SIGNAL.value,
-            choices=(
-                SumIntensityTraceKey.SUM_INTENSITY.value,
-                SumIntensityTraceKey.NORM_SUM_INTENSITY.value,
-                SumIntensityTraceKey.FILTERED_NORM_SUM_INTENSITY.value,
-                SumIntensityTraceKey.DETRENDED_NORM_SUM_INTENSITY.value,
-                SumIntensityTraceKey.DF_F_SIGNAL.value,
+            axis_label=(
+                "Time (s)"
+                if name == "time_sec"
+                else "df/f0"
+                if name == "df_f_signal"
+                else "d(df/f0)/dt"
+                if name == "d_df_f_signal"
+                else "Intensity"
+                if name in {"sum_intensity", "norm_sum_intensity"}
+                else None
             ),
-            description=(
-                "Continuous trace used for onset detection. Derivative-threshold "
-                "detection uses the time derivative of this selected trace."
-            ),
-            category=DetectionParamCategory.PEAK_DETECTION,
-        ),
-        DetectionParamSchema(
-            name="absolute_threshold",
-            display_name="Absolute Threshold",
-            value_type=DetectionValueType.FLOAT,
-            default=0.0,
-            description="Detection-signal threshold used by absolute_threshold detection.",
-            methods=("absolute_threshold",),
-            category=DetectionParamCategory.PEAK_DETECTION,
-        ),
-        DetectionParamSchema(
-            name="derivative_threshold_per_sec",
-            display_name="Derivative Threshold",
-            value_type=DetectionValueType.FLOAT,
-            default=3.0,
-            unit="1/s",
-            description="Derivative threshold in selected detection-source units per second.",
-            methods=("derivative_threshold",),
-            category=DetectionParamCategory.PEAK_DETECTION,
-        ),
-        DetectionParamSchema(
-            name="refractory_period_ms",
-            display_name="Refractory Period",
-            value_type=DetectionValueType.FLOAT,
-            default=10.0,
-            unit="ms",
-            description="Minimum accepted onset-to-onset interval.",
-            category=DetectionParamCategory.PEAK_DETECTION,
-        ),
-        DetectionParamSchema(
-            name="peak_search_window_ms",
-            display_name="Peak Search Window",
-            value_type=DetectionValueType.FLOAT,
-            default=50.0,
-            unit="ms",
-            description="Forward search window used to refine peak index after onset.",
-            category=DetectionParamCategory.PEAK_DETECTION,
-        ),
-        DetectionParamSchema(
-            name="width_search_window_ms",
-            display_name="Width Search Window",
-            value_type=DetectionValueType.FLOAT,
-            default=750.0,
-            unit="ms",
-            description=(
-                "Maximum forward search from the refined peak to find falling-side "
-                "fractional width crossings. Missing crossings within this window "
-                "are stored as level-crossing failures."
-            ),
-            category=DetectionParamCategory.PEAK_DETECTION,
-        ),
-        DetectionParamSchema(
-            name="level_fractions",
-            display_name="Level Fractions",
-            value_type=DetectionValueType.STR,
-            default="0.1,0.2,0.5,0.8,0.9",
-            description="Comma-separated peak-amplitude fractions for width measurements.",
-            visible=False,
-            category=DetectionParamCategory.PEAK_DETECTION,
-        ),
+        )
+        for name in SUM_INTENSITY_TABLE_COLUMNS
     )
 
     @classmethod

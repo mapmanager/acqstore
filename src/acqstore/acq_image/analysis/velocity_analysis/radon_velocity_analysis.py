@@ -9,21 +9,40 @@ conversion of core outputs into ``AnalysisResult`` and ``AnalysisPlotData``.
 
 from __future__ import annotations
 
+from typing import ClassVar
+
+from pydantic import BaseModel, ConfigDict
+
 from acqstore.acq_image.analysis.data_provider import AnalysisDataProvider
 from acqstore.acq_image.analysis.model import (
     AnalysisCancelled,
     AnalysisPlotData,
     AnalysisResult,
     AnalysisRunContext,
+    AnalysisTableColumn,
     BaseAnalysis,
-    DetectionParamSchema,
-    DetectionValueType,
+    detection_field,
 )
 from acqstore.acq_image.analysis.registry import register_analysis_class
 from acqstore.acq_image.analysis.velocity_analysis.radon_core import (
     RadonVelocityCancelled,
     run_radon_velocity,
 )
+
+
+class RadonVelocityDetectionParams(BaseModel):
+    """Detection parameters for Radon velocity analysis."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    window_width: int = detection_field(
+        64,
+        description="Number of time samples per Radon analysis window.",
+        display_name="Window Width",
+        choices=(16, 64, 128),
+        visible=True,
+        editable=True,
+    )
 
 
 @register_analysis_class
@@ -55,8 +74,41 @@ class RadonVelocityAnalysis(BaseAnalysis):
         channel: Zero-based channel index for analysis.
         roi_id: Rectangular ROI identifier for analysis.
         detection_params: Optional detection parameters. Missing values are
-            filled from ``detection_schema`` defaults.
+            filled from ``detection_params_model`` defaults.
     """
+
+    analysis_name = "radon_velocity"
+    analysis_version = 1
+    summary_columns = (
+        "analysis_date",
+        "analysis_time",
+        "analysis_version",
+        "num_windows",
+        "velocity_mean",
+        "velocity_median",
+        "velocity_cv",
+    )
+    exclusive_group = "primary_kymograph"
+    detection_params_model: ClassVar[type[BaseModel]] = RadonVelocityDetectionParams
+    table_column_schema: ClassVar[tuple[AnalysisTableColumn, ...]] = (
+        AnalysisTableColumn(
+            name="time_s",
+            description="Window center time.",
+            unit="s",
+            axis_label="Time (s)",
+        ),
+        AnalysisTableColumn(name="time_index"),
+        AnalysisTableColumn(
+            name="theta_deg",
+            unit="deg",
+            axis_label="Theta (deg)",
+        ),
+        AnalysisTableColumn(
+            name="velocity",
+            description="Radon velocity.",
+            axis_label="Velocity",
+        ),
+    )
 
     def __init__(
         self,
@@ -103,31 +155,6 @@ class RadonVelocityAnalysis(BaseAnalysis):
         """
         self._use_multiprocessing = bool(use_multiprocessing)
         self._processes = None if processes is None else int(processes)
-
-    analysis_name = "radon_velocity"
-    analysis_version = 1
-    summary_columns = (
-        "analysis_date",
-        "analysis_time",
-        "analysis_version",
-        "num_windows",
-        "velocity_mean",
-        "velocity_median",
-        "velocity_cv",
-    )
-    exclusive_group = "primary_kymograph"
-    detection_schema = (
-        DetectionParamSchema(
-            name="window_width",
-            display_name="Window Width",
-            value_type=DetectionValueType.INT,
-            default=64,
-            description="Number of time samples per Radon analysis window.",
-            choices=(16, 64, 128),
-            visible=True,
-            editable=True,
-        ),
-    )
 
     def run(
         self,

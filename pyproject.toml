@@ -27,6 +27,7 @@ classifiers = [
 requires-python = ">=3.12"
 dependencies = [
     "jsonschema>=4.26.0",
+    "pydantic>=2.0",
     "numpy>=2.4.4",
     "pandas>=3.0.2",
     "plotly>=6.7.0",

@@ -18,10 +18,11 @@ that core to the analysis framework.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import pandas as pd
+from pydantic import BaseModel, ConfigDict
 
 from acqstore.acq_image.analysis.data_provider import AnalysisDataProvider
 from acqstore.acq_image.analysis.model import (
@@ -29,8 +30,7 @@ from acqstore.acq_image.analysis.model import (
     AnalysisResult,
     AnalysisRunContext,
     BaseAnalysis,
-    DetectionParamSchema,
-    DetectionValueType,
+    detection_field,
 )
 from acqstore.acq_image.analysis.registry import register_analysis_class
 from acqstore.acq_image.analysis.heart_rate_analysis.heart_rate_core import (
@@ -48,6 +48,97 @@ RADON_VELOCITY_ANALYSIS_NAME = "radon_velocity"
 HEART_RATE_SUMMARY_VERSION = 1
 LOMB_METHOD = "lombscargle"
 WELCH_METHOD = "welch"
+
+
+class HeartRateDetectionParams(BaseModel):
+    """Detection parameters for heart-rate analysis."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bpm_min: float = detection_field(
+        240.0,
+        description="Lower heart-rate bound of the analysis band.",
+        display_name="Heart rate min",
+        unit="bpm",
+    )
+    bpm_max: float = detection_field(
+        600.0,
+        description="Upper heart-rate bound of the analysis band.",
+        display_name="Heart rate max",
+        unit="bpm",
+    )
+    use_abs: bool = detection_field(
+        True,
+        description="Analyze absolute velocity instead of signed velocity.",
+        display_name="Use absolute velocity",
+    )
+    outlier_k_mad: float = detection_field(
+        4.0,
+        description="MAD winsorization factor applied during preprocessing.",
+        display_name="Outlier clip (MAD)",
+    )
+    lomb_n_freq: int = detection_field(
+        512,
+        description="Number of frequencies in the Lomb-Scargle grid.",
+        display_name="Lomb frequencies",
+    )
+    interp_max_gap_sec: float = detection_field(
+        0.05,
+        description="Maximum NaN gap interpolated for the Welch path.",
+        display_name="Max interp gap",
+        unit="s",
+    )
+    bandpass_order: int = detection_field(
+        3,
+        description="Butterworth band-pass order for the Welch path.",
+        display_name="Bandpass order",
+    )
+    nperseg_sec: float = detection_field(
+        2.0,
+        description="Welch PSD segment duration.",
+        display_name="Welch segment",
+        unit="s",
+    )
+    edge_margin_hz: float = detection_field(
+        EDGE_MARGIN_AUTO_SENTINEL,
+        description="Edge margin in Hz for edge flagging. Use -1.0 for auto.",
+        display_name="Edge margin",
+        unit="Hz",
+    )
+    peak_half_width_hz: float = detection_field(
+        0.5,
+        description="Half-width around the peak used for band concentration.",
+        display_name="Peak half width",
+        unit="Hz",
+    )
+    agree_tol_bpm: float = detection_field(
+        30.0,
+        description="Maximum Lomb-vs-Welch bpm delta considered agreement.",
+        display_name="Agreement tolerance",
+        unit="bpm",
+    )
+    do_segments: bool = detection_field(
+        False,
+        description="Compute a compact windowed segment summary.",
+        display_name="Compute segments",
+    )
+    seg_win_sec: float = detection_field(
+        6.0,
+        description="Segment window length when segments are computed.",
+        display_name="Segment window",
+        unit="s",
+    )
+    seg_step_sec: float = detection_field(
+        1.0,
+        description="Segment window step when segments are computed.",
+        display_name="Segment step",
+        unit="s",
+    )
+    seg_min_valid_frac: float = detection_field(
+        0.5,
+        description="Minimum finite-sample fraction required per segment window.",
+        display_name="Segment min valid",
+    )
 
 
 @register_analysis_class
@@ -69,7 +160,7 @@ class HeartRateAnalysis(BaseAnalysis):
         channel: Zero-based channel index for analysis.
         roi_id: ROI identifier for analysis.
         detection_params: Optional detection parameters. Missing values are
-            filled from ``detection_schema`` defaults.
+            filled from ``detection_params_model`` defaults.
     """
 
     analysis_name = "heart_rate"
@@ -113,122 +204,7 @@ class HeartRateAnalysis(BaseAnalysis):
     )
     exclusive_group = None
     depends_on = (RADON_VELOCITY_ANALYSIS_NAME,)
-    detection_schema = (
-        DetectionParamSchema(
-            name="bpm_min",
-            display_name="Heart rate min",
-            value_type=DetectionValueType.FLOAT,
-            default=240.0,
-            description="Lower heart-rate bound of the analysis band.",
-            unit="bpm",
-        ),
-        DetectionParamSchema(
-            name="bpm_max",
-            display_name="Heart rate max",
-            value_type=DetectionValueType.FLOAT,
-            default=600.0,
-            description="Upper heart-rate bound of the analysis band.",
-            unit="bpm",
-        ),
-        DetectionParamSchema(
-            name="use_abs",
-            display_name="Use absolute velocity",
-            value_type=DetectionValueType.BOOL,
-            default=True,
-            description="Analyze absolute velocity instead of signed velocity.",
-        ),
-        DetectionParamSchema(
-            name="outlier_k_mad",
-            display_name="Outlier clip (MAD)",
-            value_type=DetectionValueType.FLOAT,
-            default=4.0,
-            description="MAD winsorization factor applied during preprocessing.",
-        ),
-        DetectionParamSchema(
-            name="lomb_n_freq",
-            display_name="Lomb frequencies",
-            value_type=DetectionValueType.INT,
-            default=512,
-            description="Number of frequencies in the Lomb-Scargle grid.",
-        ),
-        DetectionParamSchema(
-            name="interp_max_gap_sec",
-            display_name="Max interp gap",
-            value_type=DetectionValueType.FLOAT,
-            default=0.05,
-            description="Maximum NaN gap interpolated for the Welch path.",
-            unit="s",
-        ),
-        DetectionParamSchema(
-            name="bandpass_order",
-            display_name="Bandpass order",
-            value_type=DetectionValueType.INT,
-            default=3,
-            description="Butterworth band-pass order for the Welch path.",
-        ),
-        DetectionParamSchema(
-            name="nperseg_sec",
-            display_name="Welch segment",
-            value_type=DetectionValueType.FLOAT,
-            default=2.0,
-            description="Welch PSD segment duration.",
-            unit="s",
-        ),
-        DetectionParamSchema(
-            name="edge_margin_hz",
-            display_name="Edge margin",
-            value_type=DetectionValueType.FLOAT,
-            default=EDGE_MARGIN_AUTO_SENTINEL,
-            description="Edge margin in Hz for edge flagging. Use -1.0 for auto.",
-            unit="Hz",
-        ),
-        DetectionParamSchema(
-            name="peak_half_width_hz",
-            display_name="Peak half width",
-            value_type=DetectionValueType.FLOAT,
-            default=0.5,
-            description="Half-width around the peak used for band concentration.",
-            unit="Hz",
-        ),
-        DetectionParamSchema(
-            name="agree_tol_bpm",
-            display_name="Agreement tolerance",
-            value_type=DetectionValueType.FLOAT,
-            default=30.0,
-            description="Maximum Lomb-vs-Welch bpm delta considered agreement.",
-            unit="bpm",
-        ),
-        DetectionParamSchema(
-            name="do_segments",
-            display_name="Compute segments",
-            value_type=DetectionValueType.BOOL,
-            default=False,
-            description="Compute a compact windowed segment summary.",
-        ),
-        DetectionParamSchema(
-            name="seg_win_sec",
-            display_name="Segment window",
-            value_type=DetectionValueType.FLOAT,
-            default=6.0,
-            description="Segment window length when segments are computed.",
-            unit="s",
-        ),
-        DetectionParamSchema(
-            name="seg_step_sec",
-            display_name="Segment step",
-            value_type=DetectionValueType.FLOAT,
-            default=1.0,
-            description="Segment window step when segments are computed.",
-            unit="s",
-        ),
-        DetectionParamSchema(
-            name="seg_min_valid_frac",
-            display_name="Segment min valid",
-            value_type=DetectionValueType.FLOAT,
-            default=0.5,
-            description="Minimum finite-sample fraction required per segment window.",
-        ),
-    )
+    detection_params_model: ClassVar[type[BaseModel]] = HeartRateDetectionParams
 
     def set_detection_params(self, detection_params: dict[str, Any]) -> None:
         """Replace detection parameters and mark this analysis dirty.

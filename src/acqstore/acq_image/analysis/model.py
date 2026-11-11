@@ -15,14 +15,15 @@ from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, ClassVar, TYPE_CHECKING
+from typing import Any, ClassVar, Literal, Union, get_args, get_origin, TYPE_CHECKING
 
 import pandas as pd
+from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
     from acqstore.acq_image.analysis.data_provider import AnalysisDataProvider
@@ -31,6 +32,19 @@ RUN_SUMMARY_METADATA_KEYS: tuple[str, ...] = (
     "analysis_date",
     "analysis_time",
     "analysis_version",
+)
+
+DETECTION_JSON_SCHEMA_EXTRA_KEYS: frozenset[str] = frozenset(
+    {
+        "display_name",
+        "choices",
+        "visible",
+        "editable",
+        "methods",
+        "category",
+        "unit",
+        "axis_label",
+    }
 )
 
 
@@ -100,6 +114,236 @@ class DetectionParamSchema:
     unit: str | None = None
     methods: tuple[str, ...] | None = None
     category: DetectionParamCategory | None = None
+
+
+class AnalysisTableColumn(BaseModel):
+    """Schema entry for one analysis result-table column.
+
+    Declared as a full ordered roster on each analysis type. Metadata fields may
+    be left at defaults for columns that do not yet need export/UI labels.
+
+    Args:
+        name: Stable column name used in result DataFrames and CSV exports.
+        description: Scientific meaning of the column.
+        unit: Optional unit string (for example ``"s"`` or ``"um"``).
+        axis_label: Optional axis/legend label for plots and sidecars.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str = ""
+    unit: str | None = None
+    axis_label: str | None = None
+
+
+def detection_field(
+    default: object,
+    *,
+    description: str = "",
+    display_name: str,
+    choices: tuple[object, ...] | list[object] | None = None,
+    visible: bool = True,
+    editable: bool = True,
+    methods: tuple[str, ...] | list[str] | None = None,
+    category: DetectionParamCategory | str | None = None,
+    unit: str | None = None,
+    axis_label: str | None = None,
+    **field_kwargs: Any,
+) -> Any:
+    """Build a pydantic ``Field`` with allowlisted detection-parameter metadata.
+
+    Args:
+        default: Default parameter value.
+        description: Help text stored on the pydantic field description.
+        display_name: Human-readable name for UI rendering.
+        choices: Optional allowed values.
+        visible: Whether the parameter should be shown in UI.
+        editable: Whether the parameter should be editable in UI.
+        methods: Optional detection-method names that use this parameter.
+        category: Optional scientific grouping for frontend organization.
+        unit: Optional unit string.
+        axis_label: Optional axis label metadata.
+        **field_kwargs: Additional pydantic ``Field`` keyword arguments.
+
+    Returns:
+        A pydantic ``Field`` instance.
+
+    Raises:
+        ValueError: If any ``json_schema_extra`` key is not allowlisted.
+    """
+    extra: dict[str, object] = {
+        "display_name": display_name,
+        "visible": visible,
+        "editable": editable,
+    }
+    if choices is not None:
+        extra["choices"] = list(choices)
+    if methods is not None:
+        extra["methods"] = list(methods)
+    if category is not None:
+        extra["category"] = (
+            category.value if isinstance(category, DetectionParamCategory) else category
+        )
+    if unit is not None:
+        extra["unit"] = unit
+    if axis_label is not None:
+        extra["axis_label"] = axis_label
+
+    unknown = set(extra) - DETECTION_JSON_SCHEMA_EXTRA_KEYS
+    if unknown:
+        raise ValueError(
+            f"Unsupported detection json_schema_extra keys: {sorted(unknown)}"
+        )
+    return Field(default, description=description, json_schema_extra=extra, **field_kwargs)
+
+
+def _annotation_value_type(
+    annotation: Any,
+    *,
+    choices: tuple[object, ...] | None,
+) -> DetectionValueType:
+    """Map a pydantic field annotation to ``DetectionValueType``.
+
+    Args:
+        annotation: Field annotation object.
+        choices: Explicit choices from ``json_schema_extra``, if any.
+
+    Returns:
+        Detection value type used by the catalog facade.
+    """
+    origin = get_origin(annotation)
+    if origin is Literal:
+        literal_args = get_args(annotation)
+        if literal_args and all(isinstance(arg, bool) for arg in literal_args):
+            return DetectionValueType.BOOL
+        if literal_args and all(isinstance(arg, str) for arg in literal_args):
+            return DetectionValueType.ENUM
+        if literal_args and all(isinstance(arg, int) and not isinstance(arg, bool) for arg in literal_args):
+            return DetectionValueType.INT
+        if literal_args and all(isinstance(arg, (int, float)) and not isinstance(arg, bool) for arg in literal_args):
+            return DetectionValueType.FLOAT
+        return DetectionValueType.ENUM
+
+    if annotation is bool:
+        return DetectionValueType.BOOL
+    if annotation is int:
+        return DetectionValueType.INT
+    if annotation is float:
+        return DetectionValueType.FLOAT
+    if annotation is str:
+        return DetectionValueType.ENUM if choices is not None else DetectionValueType.STR
+
+    if origin is Union:
+        non_none = [arg for arg in get_args(annotation) if arg is not type(None)]
+        if len(non_none) == 1:
+            return _annotation_value_type(non_none[0], choices=choices)
+
+    raise TypeError(f"Unsupported detection parameter annotation: {annotation!r}")
+
+
+def _literal_choices(annotation: Any) -> tuple[object, ...] | None:
+    """Return Literal choices from an annotation when present.
+
+    Args:
+        annotation: Field annotation object.
+
+    Returns:
+        Tuple of literal values, or ``None`` when the annotation is not Literal.
+    """
+    if get_origin(annotation) is Literal:
+        return tuple(get_args(annotation))
+    return None
+
+
+def detection_schema_from_model(model: type[BaseModel]) -> tuple[DetectionParamSchema, ...]:
+    """Derive catalog ``DetectionParamSchema`` entries from a pydantic model.
+
+    Args:
+        model: Typed detection-parameter model.
+
+    Returns:
+        Tuple of facade schema entries in field declaration order.
+
+    Raises:
+        ValueError: If ``json_schema_extra`` contains unsupported keys or a
+            required ``display_name`` is missing.
+        TypeError: If a field annotation cannot be mapped to a detection type.
+    """
+    entries: list[DetectionParamSchema] = []
+    for name, field_info in model.model_fields.items():
+        extra_raw = field_info.json_schema_extra
+        extra: Mapping[str, Any]
+        if extra_raw is None:
+            extra = {}
+        elif callable(extra_raw):
+            raise TypeError(
+                f"{model.__name__}.{name} json_schema_extra callables are not supported"
+            )
+        elif isinstance(extra_raw, Mapping):
+            extra = extra_raw
+        else:
+            raise TypeError(
+                f"{model.__name__}.{name} json_schema_extra must be a mapping, "
+                f"got: {type(extra_raw).__name__}"
+            )
+
+        unknown = set(extra) - DETECTION_JSON_SCHEMA_EXTRA_KEYS
+        if unknown:
+            raise ValueError(
+                f"{model.__name__}.{name} has unsupported json_schema_extra keys: "
+                f"{sorted(unknown)}"
+            )
+
+        display_name = extra.get("display_name")
+        if not isinstance(display_name, str) or not display_name:
+            raise ValueError(
+                f"{model.__name__}.{name} requires json_schema_extra['display_name']"
+            )
+
+        explicit_choices = extra.get("choices")
+        choices: tuple[object, ...] | None
+        if explicit_choices is None:
+            choices = _literal_choices(field_info.annotation)
+        else:
+            choices = tuple(explicit_choices)
+
+        value_type = _annotation_value_type(field_info.annotation, choices=choices)
+        if value_type is DetectionValueType.ENUM and not choices:
+            raise ValueError(f"{model.__name__}.{name} has value_type=ENUM but no choices")
+
+        methods_raw = extra.get("methods")
+        methods = None if methods_raw is None else tuple(str(item) for item in methods_raw)
+
+        category_raw = extra.get("category")
+        category: DetectionParamCategory | None
+        if category_raw is None:
+            category = None
+        elif isinstance(category_raw, DetectionParamCategory):
+            category = category_raw
+        else:
+            category = DetectionParamCategory(str(category_raw))
+
+        default = field_info.default
+        if default is None and field_info.default_factory is not None:
+            default = field_info.default_factory()
+
+        entries.append(
+            DetectionParamSchema(
+                name=name,
+                display_name=display_name,
+                value_type=value_type,
+                default=default,
+                description=field_info.description or "",
+                visible=bool(extra.get("visible", True)),
+                editable=bool(extra.get("editable", True)),
+                choices=choices,
+                unit=None if extra.get("unit") is None else str(extra["unit"]),
+                methods=methods,
+                category=category,
+            )
+        )
+    return tuple(entries)
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,10 +530,11 @@ class AnalysisResult:
 class BaseAnalysis(ABC):
     """Base class for one ROI/channel analysis instance.
 
-    Derived classes define a stable ``analysis_name``, optional
-    ``detection_schema``, and a concrete :meth:`run` method. The base class owns
-    analysis identity, validated detection parameters, dirty state,
-    serialization helpers, and common table utilities.
+    Derived classes define a stable ``analysis_name``, optional typed
+    ``detection_params_model``, optional ``table_column_schema``, and a concrete
+    :meth:`run` method. The base class owns analysis identity, validated
+    detection parameters, dirty state, serialization helpers, and common table
+    utilities.
 
     Detection parameters describe scientific behavior and are serialized with
     the analysis. Runtime execution options, such as multiprocessing worker
@@ -300,12 +545,14 @@ class BaseAnalysis(ABC):
         channel: Zero-based channel index for this analysis.
         roi_id: ROI identifier for this analysis.
         detection_params: Optional detection parameter values. Missing values
-            are filled from ``detection_schema`` defaults when available.
+            are filled from ``detection_params_model`` defaults when available.
     """
 
     analysis_name: ClassVar[str]
     depends_on: ClassVar[tuple[str, ...]] = ()
+    detection_params_model: ClassVar[type[BaseModel] | None] = None
     detection_schema: ClassVar[tuple[Any, ...]] = ()
+    table_column_schema: ClassVar[tuple[AnalysisTableColumn, ...]] = ()
     summary_columns: ClassVar[tuple[str, ...]] = ()
     analysis_version: ClassVar[int | float | str | None] = None
     exclusive_group: ClassVar[str | None] = None
@@ -357,13 +604,20 @@ class BaseAnalysis(ABC):
     def get_detection_schema(cls) -> tuple[DetectionParamSchema, ...]:
         """Return detection parameter schema.
 
+        When ``detection_params_model`` is set, entries are derived from that
+        pydantic model. Otherwise the legacy ``detection_schema`` tuple is used.
+
         Returns:
             Tuple of ``DetectionParamSchema`` entries.
 
         Raises:
             TypeError: If the class ``detection_schema`` contains non-schema
-                entries.
+                entries, or the pydantic model cannot be mapped.
+            ValueError: If pydantic field metadata is invalid.
         """
+        if cls.detection_params_model is not None:
+            return detection_schema_from_model(cls.detection_params_model)
+
         schema: list[DetectionParamSchema] = []
         for entry in cls.detection_schema:
             if not isinstance(entry, DetectionParamSchema):
@@ -392,7 +646,8 @@ class BaseAnalysis(ABC):
 
         Raises:
             TypeError: If the class ``detection_schema`` contains non-schema
-                entries.
+                entries, or the pydantic model cannot be mapped.
+            ValueError: If pydantic field metadata is invalid.
         """
         columns = [
             "name",
@@ -424,6 +679,47 @@ class BaseAnalysis(ABC):
             for entry in cls.get_detection_schema()
         ]
         return pd.DataFrame(rows, columns=columns).set_index("name")
+
+    @classmethod
+    def get_table_column_schema(cls) -> tuple[AnalysisTableColumn, ...]:
+        """Return the static result-table column schema for this analysis type.
+
+        Returns:
+            Tuple of ``AnalysisTableColumn`` entries in stable table order.
+            Empty when the analysis type does not declare a result table.
+        """
+        return tuple(cls.table_column_schema)
+
+    @classmethod
+    def get_table_column_names(cls) -> tuple[str, ...]:
+        """Return ordered result-table column names from ``table_column_schema``.
+
+        Returns:
+            Tuple of column names. Empty when no table schema is declared.
+        """
+        return tuple(column.name for column in cls.get_table_column_schema())
+
+    @classmethod
+    def table_column_schema_json(cls) -> list[dict[str, Any]]:
+        """Return export-ready JSON objects for the result-table column schema.
+
+        Returns:
+            List of JSON-serializable column dictionaries suitable for future
+            OME-Zarr collection sidecars.
+        """
+        return [column.model_dump(mode="json") for column in cls.get_table_column_schema()]
+
+    @classmethod
+    def detection_params_json_schema(cls) -> dict[str, Any]:
+        """Return the pydantic JSON Schema for this analysis detection params.
+
+        Returns:
+            JSON Schema dictionary. Empty object schema when no detection
+            params model is declared.
+        """
+        if cls.detection_params_model is None:
+            return {"type": "object", "properties": {}, "additionalProperties": False}
+        return cls.detection_params_model.model_json_schema()
 
     def finalize_summary(self, summary: dict[str, Any]) -> dict[str, Any]:
         """Merge run metadata into a summary with metadata keys first.
@@ -486,7 +782,10 @@ class BaseAnalysis(ABC):
 
     @classmethod
     def get_default_detection_params(cls) -> dict[str, Any]:
-        """Return default detection parameters from ``detection_schema``.
+        """Return default detection parameters from the detection schema.
+
+        Defaults come from ``detection_params_model`` when declared, otherwise
+        from the legacy ``detection_schema`` catalog.
 
         Returns:
             Mapping from parameter name to default value.
