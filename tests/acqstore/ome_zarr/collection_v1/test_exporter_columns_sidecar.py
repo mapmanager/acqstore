@@ -69,8 +69,10 @@ def test_export_writes_analysis_and_pool_columns_sidecars(
     assert pool_sidecar.is_file()
     pool_columns = json.loads(pool_sidecar.read_text())
     expected = VelocityAnalysisPool.pool_column_schema_json()
-    expected.insert(
-        1,
+    pool_row = expected.pop(0)
+    assert pool_row['name'] == 'pool_row_id'
+    expected.append(pool_row)
+    expected.append(
         {
             'name': 'acq_image_id',
             'description': 'Opaque collection member image identifier.',
@@ -78,8 +80,14 @@ def test_export_writes_analysis_and_pool_columns_sidecars(
             'axis_label': None,
             'category': None,
             'visible': True,
-        },
+        }
     )
     assert pool_columns == expected
+    assert [column['name'] for column in pool_columns[-2:]] == [
+        'pool_row_id',
+        'acq_image_id',
+    ]
+    velocity = pd.read_csv(destination / velocity_csv)
+    assert list(velocity.columns[-2:]) == ['pool_row_id', 'acq_image_id']
 
     validate_collection(destination, get_schema_path())

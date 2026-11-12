@@ -43,11 +43,26 @@ _COLLECTION_IMAGE_ID_COLUMN = AnalysisTableColumn(
     name='acq_image_id',
     description='Opaque collection member image identifier.',
 )
+_COLLECTION_TRAILING_ID_COLUMNS = ('pool_row_id', 'acq_image_id')
 _POOL_COLUMN_SCHEMA_JSON = {
     'velocity': VelocityAnalysisPool.pool_column_schema_json,
     'sum_intensity': SumIntensityAnalysisPool.pool_column_schema_json,
     'event': EventAnalysisPool.pool_column_schema_json,
 }
+
+
+def _with_trailing_collection_ids(column_names: list[str]) -> list[str]:
+    """Return column names with collection id columns moved to the end.
+
+    Args:
+        column_names: Current column order.
+
+    Returns:
+        Same names with ``pool_row_id`` then ``acq_image_id`` last when present.
+    """
+    trailing = [name for name in _COLLECTION_TRAILING_ID_COLUMNS if name in column_names]
+    front = [name for name in column_names if name not in _COLLECTION_TRAILING_ID_COLUMNS]
+    return front + trailing
 
 
 class AcqStoreOmeZarrImageExporter:
@@ -652,7 +667,14 @@ class AcqStoreOmeZarrCollectionExporter:
             if schema_factory is None:
                 raise ValueError(f'No pool column schema registered for {resource_id!r}')
             pool_columns = list(schema_factory())
-            pool_columns.insert(1, _COLLECTION_IMAGE_ID_COLUMN.model_dump(mode='json'))
+            pool_columns.append(_COLLECTION_IMAGE_ID_COLUMN.model_dump(mode='json'))
+            by_name = {column['name']: column for column in pool_columns}
+            pool_columns = [
+                by_name[name]
+                for name in _with_trailing_collection_ids(
+                    [column['name'] for column in pool_columns]
+                )
+            ]
             AcqStoreOmeZarrImageExporter._write_json(
                 staged / columns_sidecar_relative(relative),
                 pool_columns,
@@ -692,8 +714,8 @@ class AcqStoreOmeZarrCollectionExporter:
             if image_id is None:
                 raise ValueError(f'Analysis table row does not reference an exported ROI: {key!r}')
             image_ids.append(image_id)
-        table.insert(1, 'acq_image_id', image_ids)
-        return table
+        table['acq_image_id'] = image_ids
+        return table[_with_trailing_collection_ids(list(table.columns))]
 
     def _install(self, staged: Path) -> None:
         """Atomically install a validated staging directory.
