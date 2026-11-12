@@ -1,0 +1,18 @@
+[
+  {
+    "name": "image_id",
+    "description": "",
+    "unit": null,
+    "axis_label": null,
+    "category": null,
+    "visible": true
+  },
+  {
+    "name": "sum_intensity",
+    "description": "",
+    "unit": null,
+    "axis_label": null,
+    "category": null,
+    "visible": true
+  }
+]

@@ -2,6 +2,7 @@
 
 from acqstore.acq_image.analysis.diameter_analysis.diameter_analysis import DiameterAnalysis
 from acqstore.acq_image.analysis.diameter_analysis.diameter_core import DIAMETER_TABLE_COLUMNS
+from acqstore.acq_image.analysis.event_analysis.event_analysis import EventAnalysis
 from acqstore.acq_image.analysis.sum_intensity_analysis.sum_intensity_analysis import (
     SumIntensityAnalysis,
 )
@@ -36,3 +37,11 @@ def test_table_column_schema_json_is_export_ready() -> None:
     assert payload[0]["unit"] == "s"
     assert payload[0]["axis_label"] == "Time (s)"
     assert "description" in payload[0]
+    assert payload[0]["visible"] is True
+    assert payload[0]["category"] is None
+
+
+def test_event_table_column_schema_matches_pool_columns() -> None:
+    """Event table schema names must match the flattened event column roster."""
+    assert EventAnalysis.get_table_column_names() == EventAnalysis.get_pool_event_columns()
+    assert EventAnalysis.table_column_schema_json()[0]["name"] == "event_id"

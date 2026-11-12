@@ -20,15 +20,34 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 
+from acqstore.acq_image.analysis.model import AnalysisTableColumn
+from acqstore.acq_image.analysis.registry import get_analysis_class, register_builtin_analyses
 from acqstore.acq_image.roi import LineROI, RectROI
+from acqstore.analysis_pool.event_analysis_pool import EventAnalysisPool
+from acqstore.analysis_pool.sum_intensity_analysis_pool import SumIntensityAnalysisPool
+from acqstore.analysis_pool.velocity_analysis_pool import VelocityAnalysisPool
 
 from .plot_config_templates import NICEPOOL_TEMPLATES, PLOTLY_TEMPLATES
-from .validator import get_schema_path, validate_collection
+from .validator import columns_sidecar_relative, get_schema_path, validate_collection
 
 if TYPE_CHECKING:
     from acqstore.acq_image.acq_image import AcqImage
     from acqstore.acq_image.acq_image_list import AcqImageList
     from acqstore.acq_image.analysis.model import BaseAnalysis
+
+_ANALYSIS_BOOKKEEPING_COLUMNS: tuple[AnalysisTableColumn, ...] = (
+    AnalysisTableColumn(name='channel', description='Zero-based channel index.'),
+    AnalysisTableColumn(name='roi_id', description='Native ROI identifier.'),
+)
+_COLLECTION_IMAGE_ID_COLUMN = AnalysisTableColumn(
+    name='acq_image_id',
+    description='Opaque collection member image identifier.',
+)
+_POOL_COLUMN_SCHEMA_JSON = {
+    'velocity': VelocityAnalysisPool.pool_column_schema_json,
+    'sum_intensity': SumIntensityAnalysisPool.pool_column_schema_json,
+    'event': EventAnalysisPool.pool_column_schema_json,
+}
 
 
 class AcqStoreOmeZarrImageExporter:
@@ -246,11 +265,24 @@ class AcqStoreOmeZarrImageExporter:
         analysis_dir = self._root / 'analysis' / self._image_id
         tables_by_name = acq_image.analysis_set.results_tables_by_name()
         table_paths: dict[str, str] = {}
+        register_builtin_analyses()
         for analysis_name, table in tables_by_name.items():
             analysis_dir.mkdir(parents=True, exist_ok=True)
             csv_relative = Path('analysis') / self._image_id / f'{analysis_name}.csv'
             table.to_csv(self._root / csv_relative, index=False)
             table_paths[analysis_name] = csv_relative.as_posix()
+            analysis_cls = get_analysis_class(analysis_name)
+            if not analysis_cls.table_column_schema:
+                raise ValueError(
+                    f'Analysis {analysis_name!r} exported a CSV but declares no table_column_schema'
+                )
+            column_payload = [
+                column.model_dump(mode='json') for column in _ANALYSIS_BOOKKEEPING_COLUMNS
+            ] + list(analysis_cls.table_column_schema_json())
+            self._write_json(
+                self._root / columns_sidecar_relative(csv_relative),
+                column_payload,
+            )
         for analysis in acq_image.analysis_set.as_list():
             if not analysis.has_results():
                 continue
@@ -616,6 +648,15 @@ class AcqStoreOmeZarrCollectionExporter:
             relative = Path('tables') / f'{resource_id}.csv'
             (staged / relative).parent.mkdir(parents=True, exist_ok=True)
             dataframe.to_csv(staged / relative, index=False)
+            schema_factory = _POOL_COLUMN_SCHEMA_JSON.get(resource_id)
+            if schema_factory is None:
+                raise ValueError(f'No pool column schema registered for {resource_id!r}')
+            pool_columns = list(schema_factory())
+            pool_columns.insert(1, _COLLECTION_IMAGE_ID_COLUMN.model_dump(mode='json'))
+            AcqStoreOmeZarrImageExporter._write_json(
+                staged / columns_sidecar_relative(relative),
+                pool_columns,
+            )
             resources.append(
                 {
                     'id': resource_id,

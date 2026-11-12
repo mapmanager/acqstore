@@ -6,9 +6,9 @@ event, one explicit ``no_events`` row when an event analysis exists with zero
 events, and one ``not_analyzed`` seed row when no event analysis exists for that
 selection.
 
-The pool uses the pool-facing API on ``EventAnalysis`` so nested event JSON
-remains the AcqImage persistence source of truth while collection export and
-NicePool consumers receive a flat CSV-ready table.
+The pool uses the pool-facing API on ``EventAnalysis``. Per-event rows are
+persisted on ``EventAnalysis.result.table`` / CSV; collection export and
+NicePool consumers receive this flat table joined with acquisition metadata.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 from acqstore.acq_image.analysis.event_analysis.event_analysis import EventAnalysis
-from acqstore.acq_image.analysis.model import AnalysisKey
+from acqstore.acq_image.analysis.model import AnalysisKey, AnalysisTableColumn
 from acqstore.acq_image.metadata import EXPERIMENT_METADATA_SCHEMA, ExperimentMetadata
 from acqstore.schema import ValueType
 
@@ -103,10 +103,46 @@ class EventAnalysisPool:
         return columns
 
     @classmethod
+    def pool_column_schema(cls) -> tuple[AnalysisTableColumn, ...]:
+        """Return column descriptors for the event pool DataFrame / CSV.
+
+        Composes acquisition base columns, event summary scalars, the row-type
+        column, and :meth:`EventAnalysis.get_table_column_schema` for flattened
+        event rows (same order as :meth:`pool_column_names`).
+
+        Returns:
+            Tuple of ``AnalysisTableColumn`` entries matching pool column order.
+        """
+        return (
+            tuple(AnalysisTableColumn(name=name) for name in cls.base_columns)
+            + tuple(
+                AnalysisTableColumn(name=name)
+                for name in EventAnalysis.get_pool_summary_columns()
+            )
+            + (AnalysisTableColumn(name=cls.row_type_column),)
+            + EventAnalysis.get_table_column_schema()
+        )
+
+    @classmethod
+    def pool_column_schema_json(cls) -> list[dict[str, object]]:
+        """Return export-ready JSON objects for this pool column schema.
+
+        Returns:
+            List of JSON-serializable column dictionaries for future
+            ``tables/event.columns.json`` sidecars.
+        """
+        return [column.model_dump(mode="json") for column in cls.pool_column_schema()]
+
+    @classmethod
     def _validate_columns(cls) -> None:
         columns = cls.pool_column_names()
         if len(columns) != len(set(columns)):
             raise ValueError("EventAnalysisPool columns must be unique")
+        schema_names = tuple(column.name for column in cls.pool_column_schema())
+        if schema_names != columns:
+            raise ValueError(
+                "EventAnalysisPool column schema names must match pool_column_names"
+            )
 
     @property
     def columns(self) -> tuple[str, ...]:

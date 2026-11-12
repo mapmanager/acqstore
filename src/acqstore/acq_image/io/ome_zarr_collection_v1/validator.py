@@ -101,6 +101,55 @@ def resolve_existing(root: Path, relative: str, label: str) -> Path:
     return path
 
 
+def columns_sidecar_relative(csv_relative: str) -> str:
+    """Return the companion ``*.columns.json`` path for one CSV resource.
+
+    Args:
+        csv_relative: Collection-root-relative CSV path.
+
+    Returns:
+        Collection-root-relative columns sidecar path.
+    """
+    path = Path(csv_relative)
+    return path.with_name(f"{path.stem}.columns.json").as_posix()
+
+
+def validate_columns_sidecar(root: Path, csv_relative: str, schema: dict[str, Any]) -> None:
+    """Require and schema-validate the companion columns catalog for one CSV.
+
+    Sidecars are companion-by-convention (``foo.csv`` → ``foo.columns.json``) and
+    contain an ordered column-descriptor catalog, not a Draft JSON Schema
+    document for row payloads.
+
+    Args:
+        root: Collection root.
+        csv_relative: Collection-root-relative CSV path.
+        schema: Loaded Collection v1 schema document.
+
+    Returns:
+        None.
+
+    Raises:
+        ConformanceError: If the sidecar is missing or invalid.
+    """
+    relative = columns_sidecar_relative(csv_relative)
+    path = resolve_existing(root, relative, "columns sidecar")
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ConformanceError(f"Cannot read columns sidecar {relative}: {exc}") from exc
+    catalog_schema = {
+        "$schema": schema.get("$schema", "https://json-schema.org/draft/2020-12/schema"),
+        "$defs": schema.get("$defs", {}),
+        "$ref": "#/$defs/columnDescriptorCatalog",
+    }
+    schema_validate(
+        Draft202012Validator(catalog_schema, format_checker=FormatChecker()),
+        value,
+        relative,
+    )
+
+
 def schema_validate(validator: Draft202012Validator, value: Any, label: str) -> None:
     """Validate one JSON value with useful resource diagnostics.
 
@@ -210,6 +259,7 @@ def validate_collection(root: Path, schema_path: Path) -> None:
     require_unique([resource["id"] for resource in collection_tables], "collection table resource IDs")
     for resource in collection_tables:
         resolve_existing(root, resource["path"], "collection CSV resource")
+        validate_columns_sidecar(root, resource["path"], schema)
         _validate_plot_config(root, resource, [resource], schema, "nicePoolConfig")
 
     for member in members:
@@ -260,6 +310,7 @@ def validate_collection(root: Path, schema_path: Path) -> None:
                 )
                 for resource in resources:
                     resolve_existing(root, resource["path"], "analysis CSV resource")
+                    validate_columns_sidecar(root, resource["path"], schema)
                 _validate_plot_config(root, analysis, resources, schema, "plotlyConfig")
 
         reference_link = member.get("reference_image")

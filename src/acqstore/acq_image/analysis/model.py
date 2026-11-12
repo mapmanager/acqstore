@@ -127,6 +127,8 @@ class AnalysisTableColumn(BaseModel):
         description: Scientific meaning of the column.
         unit: Optional unit string (for example ``"s"`` or ``"um"``).
         axis_label: Optional axis/legend label for plots and sidecars.
+        category: Optional GUI grouping label for related columns.
+        visible: Whether GUIs should show the column by default.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -135,6 +137,8 @@ class AnalysisTableColumn(BaseModel):
     description: str = ""
     unit: str | None = None
     axis_label: str | None = None
+    category: str | None = None
+    visible: bool = True
 
 
 def detection_field(
@@ -904,6 +908,17 @@ class BaseAnalysis(ABC):
             True if result table exists.
         """
         return self.result.table is not None
+
+    def after_result_table_loaded(self) -> None:
+        """Hook called after ``result.table`` is hydrated from CSV.
+
+        Derived analyses override this when runtime state must be rebuilt from
+        the loaded table. The default implementation is a no-op.
+
+        Returns:
+            None.
+        """
+        return None
 
     def has_results(self) -> bool:
         """Return whether this analysis produced any public result output."""

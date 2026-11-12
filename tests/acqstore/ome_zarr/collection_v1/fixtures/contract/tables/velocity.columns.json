@@ -1,0 +1,26 @@
+[
+  {
+    "name": "image_id",
+    "description": "",
+    "unit": null,
+    "axis_label": null,
+    "category": null,
+    "visible": true
+  },
+  {
+    "name": "analysis_id",
+    "description": "",
+    "unit": null,
+    "axis_label": null,
+    "category": null,
+    "visible": true
+  },
+  {
+    "name": "mean_velocity",
+    "description": "",
+    "unit": null,
+    "axis_label": null,
+    "category": null,
+    "visible": true
+  }
+]

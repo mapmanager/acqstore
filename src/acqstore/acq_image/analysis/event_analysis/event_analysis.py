@@ -19,9 +19,11 @@ from pydantic import BaseModel, ConfigDict
 
 from acqstore.acq_image.analysis.data_provider import AnalysisDataProvider
 from acqstore.acq_image.analysis.model import (
+    RUN_SUMMARY_METADATA_KEYS,
     AnalysisPlotData,
     AnalysisResult,
     AnalysisRunContext,
+    AnalysisTableColumn,
     BaseAnalysis,
     detection_field,
 )
@@ -29,7 +31,8 @@ from acqstore.acq_image.analysis.registry import register_analysis_class
 
 
 RADON_VELOCITY_ANALYSIS_NAME = "radon_velocity"
-EVENT_SUMMARY_VERSION = 2
+EVENT_SUMMARY_VERSION = 3
+LEGACY_EVENT_SUMMARY_VERSIONS = frozenset({2, 3})
 DEFAULT_PRE_POST_WIN_SEC = 1.0
 STAT_KEYS = ("n", "mean", "min", "max", "std", "se", "cv")
 
@@ -413,34 +416,55 @@ class AcqImageEventStore:
             raise KeyError(f"event id not found: {event_id}") from None
 
     def to_summary_dict(self) -> dict[str, object]:
-        """Return structured summary JSON for analysis persistence.
+        """Return scalar summary fields derived from the current event store.
+
+        Event rows are persisted in ``AnalysisResult.table`` / CSV, not in this
+        summary dictionary.
 
         Returns:
-            Summary dictionary with version and event records.
+            Summary dictionary with version and scalar event aggregates.
         """
+        events = self.get_events()
+        type_counts = {event_type.value: 0 for event_type in EventType}
+        durations: list[float] = []
+        for event in events:
+            type_counts[event.event_type.value] += 1
+            durations.append(float(event.duration))
         return {
             "version": EVENT_SUMMARY_VERSION,
             "parent_analysis_name": RADON_VELOCITY_ANALYSIS_NAME,
-            "events": [event.to_json_dict() for event in self.get_events()],
+            "num_events": len(events),
+            "user_events": type_counts[EventType.USER.value],
+            "rise_events": type_counts[EventType.RISE.value],
+            "fall_events": type_counts[EventType.FALL.value],
+            "transient_events": type_counts[EventType.TRANSIENT.value],
+            "nan_gap_events": type_counts[EventType.NAN_GAP.value],
+            "mean_duration": (sum(durations) / len(durations)) if durations else None,
         }
 
     @classmethod
-    def from_summary_dict(cls, summary: dict[str, Any]) -> AcqImageEventStore:
-        """Create a store from analysis summary JSON.
+    def from_legacy_summary_events(cls, summary: dict[str, Any]) -> AcqImageEventStore:
+        """Create a store from legacy nested ``summary['events']`` records.
 
         Args:
-            summary: Structured summary from ``AnalysisResult.summary``.
+            summary: Legacy analysis summary that may contain nested event
+                records.
 
         Returns:
-            Hydrated event store.
+            Hydrated event store. Empty when no legacy event list is present.
 
         Raises:
-            ValueError: If the summary version is not current.
+            ValueError: If the summary version is unsupported.
+            TypeError: If ``events`` is present but not a list.
         """
         version = int(summary["version"])
-        if version != EVENT_SUMMARY_VERSION:
+        if version not in LEGACY_EVENT_SUMMARY_VERSIONS:
             raise ValueError(f"Unsupported event summary version: {version}")
-        records = summary["events"]
+        records = summary.get("events")
+        if records is None:
+            return cls()
+        if not isinstance(records, list):
+            raise TypeError("summary['events'] must be a list when present")
         events = [AcqImageEvent.from_json_dict(dict(record)) for record in records]
         return cls(events)
 
@@ -481,6 +505,47 @@ class EventAnalysis(BaseAnalysis):
     exclusive_group = None
     depends_on = (RADON_VELOCITY_ANALYSIS_NAME,)
     detection_params_model: ClassVar[type[BaseModel]] = EventDetectionParams
+    table_column_schema: ClassVar[tuple[AnalysisTableColumn, ...]] = (
+        AnalysisTableColumn(
+            name="event_id",
+            description="Stable event identifier within one analysis.",
+            category="identity",
+        ),
+        AnalysisTableColumn(
+            name="event_type",
+            description="Event category.",
+            category="identity",
+        ),
+        AnalysisTableColumn(
+            name="x0",
+            description="Event interval start.",
+            unit="s",
+            axis_label="Time (s)",
+            category="identity",
+        ),
+        AnalysisTableColumn(
+            name="x1",
+            description="Event interval end.",
+            unit="s",
+            axis_label="Time (s)",
+            category="identity",
+        ),
+        AnalysisTableColumn(
+            name="duration",
+            description="Absolute interval duration.",
+            unit="s",
+            axis_label="Duration (s)",
+            category="identity",
+        ),
+    ) + tuple(
+        AnalysisTableColumn(name=f"{prefix}_{key}", category=category)
+        for prefix, category in (
+            ("event", "event_stats"),
+            ("pre", "pre_stats"),
+            ("post", "post_stats"),
+        )
+        for key in STAT_KEYS
+    )
 
     def __init__(
         self,
@@ -498,7 +563,7 @@ class EventAnalysis(BaseAnalysis):
         """
         super().__init__(channel=channel, roi_id=roi_id, detection_params=detection_params)
         self.events = AcqImageEventStore()
-        self._sync_summary()
+        self._sync_result_outputs()
 
     @property
     def pre_post_win_sec(self) -> float:
@@ -547,7 +612,7 @@ class EventAnalysis(BaseAnalysis):
             context.raise_if_cancelled()
         plot_data = self._required_parent_plot_data(dependencies)
         self.events.reanalyze_events(plot_data, self.pre_post_win_sec)
-        self._sync_summary()
+        self._sync_result_outputs()
         self.result.summary = self.finalize_summary(self.result.summary)
         self.set_dirty()
         if context is not None:
@@ -583,7 +648,7 @@ class EventAnalysis(BaseAnalysis):
             event_type=event_type,
             event_id=event_id,
         )
-        self._sync_summary()
+        self._sync_result_outputs()
         self.set_dirty()
         return event
 
@@ -597,7 +662,7 @@ class EventAnalysis(BaseAnalysis):
             Added events.
         """
         added = self.events.add_events(events)
-        self._sync_summary()
+        self._sync_result_outputs()
         self.set_dirty()
         return added
 
@@ -608,7 +673,7 @@ class EventAnalysis(BaseAnalysis):
             event_id: Event id to delete.
         """
         self.events.delete_event(event_id)
-        self._sync_summary()
+        self._sync_result_outputs()
         self.set_dirty()
 
     def update_event(
@@ -640,7 +705,7 @@ class EventAnalysis(BaseAnalysis):
             x1=x1,
             event_type=event_type,
         )
-        self._sync_summary()
+        self._sync_result_outputs()
         self.set_dirty()
         return event
 
@@ -656,27 +721,16 @@ class EventAnalysis(BaseAnalysis):
         """Return flat event summary values for analysis pools.
 
         Returns:
-            Mapping with exactly the keys declared in
-            :attr:`summary_columns`. The nested event records are summarized as
-            scalar counts and mean event duration.
+            Mapping with exactly the keys declared in :attr:`summary_columns`.
+            Counts and durations come from the in-memory event store.
         """
         summary = self.result.summary
-        records = summary.get("events")
-        events = records if isinstance(records, list) else []
+        events = self.get_events()
         type_counts = {event_type.value: 0 for event_type in EventType}
         durations: list[float] = []
-        for record in events:
-            if not isinstance(record, dict):
-                continue
-            event_type = str(record.get("event_type", ""))
-            if event_type in type_counts:
-                type_counts[event_type] += 1
-            duration = record.get("duration")
-            if duration is not None:
-                try:
-                    durations.append(float(duration))
-                except (TypeError, ValueError):
-                    continue
+        for event in events:
+            type_counts[event.event_type.value] += 1
+            durations.append(float(event.duration))
 
         values: dict[str, object] = {
             "analysis_date": summary.get("analysis_date", pd.NA),
@@ -688,7 +742,7 @@ class EventAnalysis(BaseAnalysis):
             "user_events": type_counts[EventType.USER.value],
             "rise_events": type_counts[EventType.RISE.value],
             "fall_events": type_counts[EventType.FALL.value],
-            "nan_gap_events": type_counts[EventType.NAN_GAP.value],  # abb in v1 kymflow conversion
+            "nan_gap_events": type_counts[EventType.NAN_GAP.value],
             "transient_events": type_counts[EventType.TRANSIENT.value],
             "mean_duration": (sum(durations) / len(durations)) if durations else pd.NA,
         }
@@ -713,21 +767,12 @@ class EventAnalysis(BaseAnalysis):
 
     @classmethod
     def get_pool_event_columns(cls) -> tuple[str, ...]:
-        """Return scalar per-event columns for collection event pool tables.
-
-        This is a flattened collection-pool/reporting view. Normal AcqImage
-        persistence does not use it: the authoritative event records remain in
-        ``result.summary['events']``.
+        """Return scalar per-event columns for result tables and pools.
 
         Returns:
-            Tuple of flattened event column names.
+            Tuple of flattened event column names in stable table order.
         """
-        base_columns = ("event_id", "event_type", "x0", "x1", "duration")
-        stat_columns: list[str] = []
-        for prefix in ("event", "pre", "post"):
-            for key in STAT_KEYS:
-                stat_columns.append(f"{prefix}_{key}")
-        return base_columns + tuple(stat_columns)
+        return cls.get_table_column_names()
 
     def get_pool_event_rows(self) -> tuple[dict[str, object], ...]:
         """Return flattened scalar rows for stored events.
@@ -764,19 +809,120 @@ class EventAnalysis(BaseAnalysis):
     def load_json_dict(self, record: dict[str, Any]) -> None:
         """Load event analysis state from a JSON analysis record.
 
+        Legacy records may include nested ``summary['events']``. Those rows are
+        imported once into ``result.table`` and the in-memory store. Nested
+        events are never written back.
+
         Args:
             record: Analysis sidecar record.
+
+        Raises:
+            ValueError: If the summary version is unsupported.
         """
         detection_params = dict(record["detection_params"])
         self.set_detection_params(detection_params)
-        self.result.summary = dict(record["summary"])
-        self.events = AcqImageEventStore.from_summary_dict(self.result.summary)
-        self._sync_summary()
+        summary = dict(record["summary"])
+        version = int(summary["version"])
+        if version not in LEGACY_EVENT_SUMMARY_VERSIONS:
+            raise ValueError(f"Unsupported event summary version: {version}")
+
+        legacy_events = summary.pop("events", None)
+        self.result.summary = summary
+        if isinstance(legacy_events, list) and legacy_events:
+            self.events = AcqImageEventStore.from_legacy_summary_events(
+                {"version": version, "events": legacy_events}
+            )
+            self._sync_result_outputs()
+        elif self.result.table is not None and not self.result.table.empty:
+            self.hydrate_events_from_table()
+            self._sync_result_outputs()
+        else:
+            self.events = AcqImageEventStore()
+            self._sync_result_outputs()
         self.set_clean()
 
-    def _sync_summary(self) -> None:
-        """Synchronize ``AnalysisResult.summary`` with the event store."""
-        self.result.summary = self.events.to_summary_dict()
+    def table_with_bookkeeping(self) -> pd.DataFrame | None:
+        """Return event table with channel/ROI columns, rematerialized from store.
+
+        Returns:
+            DataFrame including bookkeeping columns. Always rematerializes from
+            the in-memory event store so CSV save stays aligned after unload.
+        """
+        self._sync_result_outputs()
+        return super().table_with_bookkeeping()
+
+    def after_result_table_loaded(self) -> None:
+        """Rebuild the in-memory event store from the loaded result table."""
+        self.hydrate_events_from_table()
+        self._sync_result_outputs()
+
+    def hydrate_events_from_table(self) -> None:
+        """Replace the in-memory event store from ``result.table`` rows.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: If the table is missing required event columns.
+        """
+        table = self.result.table
+        if table is None or table.empty:
+            self.events = AcqImageEventStore()
+            return
+        missing = [name for name in self.get_pool_event_columns() if name not in table.columns]
+        if missing:
+            raise ValueError(f"Event table missing required columns: {missing}")
+        events = [
+            self._event_from_table_row(row)
+            for row in table.to_dict(orient="records")
+        ]
+        self.events = AcqImageEventStore(events)
+
+    def _sync_result_outputs(self) -> None:
+        """Synchronize scalar summary and result table from the event store."""
+        previous = dict(self.result.summary)
+        summary = dict(self.events.to_summary_dict())
+        for key in RUN_SUMMARY_METADATA_KEYS:
+            if key in previous:
+                summary[key] = previous[key]
+        self.result.summary = summary
+        self.result.table = self._events_dataframe(self.get_events())
+
+    @classmethod
+    def _events_dataframe(cls, events: list[AcqImageEvent]) -> pd.DataFrame:
+        """Return a result table DataFrame for the given events.
+
+        Args:
+            events: Events to serialize as table rows.
+
+        Returns:
+            DataFrame with :meth:`get_pool_event_columns` columns.
+        """
+        columns = list(cls.get_pool_event_columns())
+        if not events:
+            return pd.DataFrame(columns=columns)
+        rows = [cls._pool_event_row(event) for event in events]
+        return pd.DataFrame(rows, columns=columns)
+
+    @classmethod
+    def _event_from_table_row(cls, row: dict[str, Any]) -> AcqImageEvent:
+        """Build one event from a flattened table row.
+
+        Args:
+            row: Mapping with :meth:`get_pool_event_columns` keys.
+
+        Returns:
+            Reconstructed event.
+        """
+        return AcqImageEvent(
+            id=int(row["event_id"]),
+            x0=float(row["x0"]),
+            x1=float(row["x1"]),
+            event_type=EventType(str(row["event_type"])),
+            event_stats=_stats_from_prefix(row, "event"),
+            pre_win_stats=_stats_from_prefix(row, "pre"),
+            post_win_stats=_stats_from_prefix(row, "post"),
+        )
 
     @staticmethod
     def _required_parent_plot_data(dependencies: dict[str, BaseAnalysis] | None) -> AnalysisPlotData:
@@ -911,3 +1057,25 @@ def _pool_stats_values(prefix: str, stats: EventStats) -> dict[str, object]:
         f"{prefix}_{key}": int(raw[key]) if key == "n" else _pool_optional_float(raw[key])
         for key in STAT_KEYS
     }
+
+
+def _stats_from_prefix(row: dict[str, Any], prefix: str) -> EventStats:
+    """Rebuild ``EventStats`` from flattened table columns.
+
+    Args:
+        row: Flattened event table row.
+        prefix: Column-name prefix such as ``event``, ``pre``, or ``post``.
+
+    Returns:
+        Parsed window statistics.
+    """
+    values: dict[str, Any] = {}
+    for key in STAT_KEYS:
+        raw = row.get(f"{prefix}_{key}")
+        if raw is None or pd.isna(raw):
+            values[key] = None if key != "n" else 0
+        elif key == "n":
+            values[key] = int(raw)
+        else:
+            values[key] = float(raw)
+    return EventStats.from_json_dict(values)

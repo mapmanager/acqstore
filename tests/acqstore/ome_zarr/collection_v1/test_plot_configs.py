@@ -74,7 +74,23 @@ def test_nicepool_templates_validate_csv_references(plotted_collection, table_id
     path = root / 'acqstore/collection.json'
     manifest = _read(path)
     # Isolate each preset using an explicit CSV with its required fields.
-    (root / 'tables/preset.csv').write_text('velocity_mean,grandparent,onset_time_sec,peak_value,duration\n2,parent,0,1,3\n')
+    preset_header = 'velocity_mean,grandparent,onset_time_sec,peak_value,duration'
+    (root / 'tables/preset.csv').write_text(f'{preset_header}\n2,parent,0,1,3\n')
+    (root / 'tables/preset.columns.json').write_text(
+        json.dumps(
+            [
+                {
+                    'name': name,
+                    'description': '',
+                    'unit': None,
+                    'axis_label': None,
+                    'category': None,
+                    'visible': True,
+                }
+                for name in preset_header.split(',')
+            ]
+        )
+    )
     (root / 'tables/preset.json').write_text(json.dumps(NICEPOOL_TEMPLATES[table_id]))
     manifest['resources']['tables'] = [
         {
@@ -87,6 +103,20 @@ def test_nicepool_templates_validate_csv_references(plotted_collection, table_id
     path.write_text(json.dumps(manifest))
     validate_collection(root, get_schema_path())
     (root / 'tables/preset.csv').write_text('unrelated\n1\n')
+    (root / 'tables/preset.columns.json').write_text(
+        json.dumps(
+            [
+                {
+                    'name': 'unrelated',
+                    'description': '',
+                    'unit': None,
+                    'axis_label': None,
+                    'category': None,
+                    'visible': True,
+                }
+            ]
+        )
+    )
     with pytest.raises(ConformanceError, match='missing CSV columns'):
         validate_collection(root, get_schema_path())
 

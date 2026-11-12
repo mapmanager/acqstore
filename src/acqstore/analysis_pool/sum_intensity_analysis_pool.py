@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
-from acqstore.acq_image.analysis.model import AnalysisKey
+from acqstore.acq_image.analysis.model import AnalysisKey, AnalysisTableColumn
 from acqstore.acq_image.analysis.sum_intensity_analysis.sum_intensity_analysis import (
     SumIntensityAnalysis,
 )
@@ -106,10 +106,39 @@ class SumIntensityAnalysisPool:
         return columns
 
     @classmethod
+    def pool_column_schema(cls) -> tuple[AnalysisTableColumn, ...]:
+        """Return column descriptors for the sum-intensity pool DataFrame / CSV.
+
+        Composes acquisition base columns, summary scalars, the row-type column,
+        and flattened peak columns (same order as :meth:`pool_column_names`).
+        Peak-pool columns are not the same as ``SumIntensityAnalysis`` result
+        ``table_column_schema`` (dense traces), so they are declared by name.
+
+        Returns:
+            Tuple of ``AnalysisTableColumn`` entries matching pool column order.
+        """
+        return tuple(AnalysisTableColumn(name=name) for name in cls.pool_column_names())
+
+    @classmethod
+    def pool_column_schema_json(cls) -> list[dict[str, object]]:
+        """Return export-ready JSON objects for this pool column schema.
+
+        Returns:
+            List of JSON-serializable column dictionaries for future
+            ``tables/sum_intensity.columns.json`` sidecars.
+        """
+        return [column.model_dump(mode="json") for column in cls.pool_column_schema()]
+
+    @classmethod
     def _validate_columns(cls) -> None:
         columns = cls.pool_column_names()
         if len(columns) != len(set(columns)):
             raise ValueError("SumIntensityAnalysisPool columns must be unique")
+        schema_names = tuple(column.name for column in cls.pool_column_schema())
+        if schema_names != columns:
+            raise ValueError(
+                "SumIntensityAnalysisPool column schema names must match pool_column_names"
+            )
 
     @property
     def columns(self) -> tuple[str, ...]:

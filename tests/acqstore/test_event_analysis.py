@@ -103,11 +103,13 @@ def test_reanalysis_updates_stats_but_preserves_event_coordinates() -> None:
     assert event.x0 == 1.0
     assert event.x1 == 2.0
     assert event.event_stats.mean == 25.0
-    assert result.summary["events"][0]["event_stats"]["mean"] == 25.0
+    assert "events" not in result.summary
+    assert result.table is not None
+    assert float(result.table.loc[0, "event_mean"]) == 25.0
 
 
-def test_load_json_requires_current_summary_shape() -> None:
-    """Old event JSON without stats should fail instead of being migrated."""
+def test_load_json_requires_supported_summary_version() -> None:
+    """Unsupported event summary versions should fail closed."""
     analysis = EventAnalysis(channel=0, roi_id=1)
 
     try:
@@ -127,6 +129,90 @@ def test_load_json_requires_current_summary_shape() -> None:
         assert "Unsupported event summary version" in str(exc)
     else:  # pragma: no cover - defensive assertion branch
         raise AssertionError("old event JSON loaded unexpectedly")
+
+
+def test_load_json_imports_legacy_nested_events_once() -> None:
+    """Legacy nested summary events should import into the result table once."""
+    analysis = EventAnalysis(channel=0, roi_id=1)
+    analysis.load_json_dict(
+        {
+            "analysis_name": "event",
+            "channel": 0,
+            "roi_id": 1,
+            "detection_params": {"pre_post_win_sec": 1.0},
+            "summary": {
+                "version": 2,
+                "parent_analysis_name": "radon_velocity",
+                "events": [
+                    {
+                        "id": 1,
+                        "x0": 0.0,
+                        "x1": 1.0,
+                        "event_type": "user",
+                        "duration": 1.0,
+                        "event_stats": {
+                            "n": 2,
+                            "mean": 1.5,
+                            "min": 1.0,
+                            "max": 2.0,
+                            "std": 0.5,
+                            "se": 0.25,
+                            "cv": 1.0 / 3.0,
+                        },
+                        "pre_win_stats": {
+                            "n": 0,
+                            "mean": None,
+                            "min": None,
+                            "max": None,
+                            "std": None,
+                            "se": None,
+                            "cv": None,
+                        },
+                        "post_win_stats": {
+                            "n": 0,
+                            "mean": None,
+                            "min": None,
+                            "max": None,
+                            "std": None,
+                            "se": None,
+                            "cv": None,
+                        },
+                    }
+                ],
+            },
+        }
+    )
+
+    assert "events" not in analysis.result.summary
+    assert analysis.result.summary["num_events"] == 1
+    assert analysis.result.table is not None
+    assert len(analysis.result.table) == 1
+    assert analysis.get_events()[0].event_stats.mean == 1.5
+    assert "events" not in analysis.to_json_dict()["summary"]
+
+
+def test_event_table_csv_roundtrip_rebuilds_store() -> None:
+    """Saving and loading event CSV should rebuild the in-memory store."""
+    plot_data = AnalysisPlotData(
+        x=(0.0, 1.0, 2.0, 3.0),
+        y=(10.0, 20.0, 30.0, 40.0),
+        x_label="Time (s)",
+        y_label="Velocity",
+    )
+    analysis = EventAnalysis(channel=0, roi_id=1, detection_params={"pre_post_win_sec": 1.0})
+    analysis.add_event(1.0, 2.0, plot_data=plot_data, event_type=EventType.RISE)
+
+    table = analysis.table_with_bookkeeping()
+    assert table is not None
+    loaded = EventAnalysis(channel=0, roi_id=1, detection_params={"pre_post_win_sec": 1.0})
+    loaded.result.table = table.drop(columns=["channel", "roi_id"])
+    loaded.after_result_table_loaded()
+
+    assert len(loaded.get_events()) == 1
+    assert loaded.get_events()[0].event_type == EventType.RISE
+    assert loaded.get_events()[0].x0 == 1.0
+    assert loaded.result.summary["num_events"] == 1
+    assert "events" not in loaded.result.summary
 
 
 def test_event_type_includes_nan_gap() -> None:

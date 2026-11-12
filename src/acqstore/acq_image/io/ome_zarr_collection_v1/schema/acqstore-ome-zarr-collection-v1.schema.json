@@ -420,6 +420,27 @@
       },
       "additionalProperties": false
     },
+    "columnDescriptor": {
+      "title": "Analysis or pool CSV column descriptor",
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "unit": { "type": ["string", "null"] },
+        "axis_label": { "type": ["string", "null"] },
+        "category": { "type": ["string", "null"] },
+        "visible": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "columnDescriptorCatalog": {
+      "title": "Companion *.columns.json catalog",
+      "description": "Ordered column-descriptor list companion to a CSV resource (foo.csv -> foo.columns.json). This is UI/export metadata, not a row-payload JSON Schema.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/columnDescriptor" }
+    },
     "csvResource": {
       "type": "object",
       "required": ["id", "media_type", "path"],

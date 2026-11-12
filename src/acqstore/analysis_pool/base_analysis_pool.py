@@ -15,7 +15,11 @@ from typing import TYPE_CHECKING, ClassVar
 
 import pandas as pd
 
-from acqstore.acq_image.analysis.model import AnalysisKey, BaseAnalysis
+from acqstore.acq_image.analysis.model import (
+    AnalysisKey,
+    AnalysisTableColumn,
+    BaseAnalysis,
+)
 from acqstore.acq_image.metadata import EXPERIMENT_METADATA_SCHEMA, ExperimentMetadata
 from acqstore.schema import ValueType
 
@@ -136,6 +140,31 @@ class AnalysisPool:
             pool_column for pool_column, _, _ in cls.get_analysis_column_specs()
         )
         return cls.base_columns + analysis_columns
+
+    @classmethod
+    def pool_column_schema(cls) -> tuple[AnalysisTableColumn, ...]:
+        """Return column descriptors for this pool's DataFrame / CSV export.
+
+        Composes acquisition base columns with prefixed analysis summary columns
+        using the same order as :meth:`pool_column_names`. Metadata is sparse by
+        default; Phase 2 sidecars can enrich descriptors later.
+
+        Returns:
+            Tuple of ``AnalysisTableColumn`` entries matching pool column order.
+        """
+        return tuple(
+            AnalysisTableColumn(name=name) for name in cls.pool_column_names()
+        )
+
+    @classmethod
+    def pool_column_schema_json(cls) -> list[dict[str, object]]:
+        """Return export-ready JSON objects for this pool column schema.
+
+        Returns:
+            List of JSON-serializable column dictionaries for future
+            ``tables/<pool>.columns.json`` sidecars.
+        """
+        return [column.model_dump(mode="json") for column in cls.pool_column_schema()]
 
     @property
     def columns(self) -> tuple[str, ...]:

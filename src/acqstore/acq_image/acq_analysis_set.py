@@ -654,6 +654,7 @@ class AcqAnalysisSet:
             if sub.empty:
                 continue
             analysis.result.table = sub.drop(columns=["channel", "roi_id"])
+            analysis.after_result_table_loaded()
 
         self._results_csv_loaded = True
         self.set_clean()
@@ -713,6 +714,7 @@ class AcqAnalysisSet:
             if sub.empty:
                 continue
             analysis.result.table = sub.drop(columns=["channel", "roi_id"])
+            analysis.after_result_table_loaded()
         self._results_csv_loaded = True
         self.set_clean()
 
