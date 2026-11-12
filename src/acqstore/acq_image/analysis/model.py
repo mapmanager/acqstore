@@ -558,6 +558,7 @@ class BaseAnalysis(ABC):
     detection_schema: ClassVar[tuple[Any, ...]] = ()
     table_column_schema: ClassVar[tuple[AnalysisTableColumn, ...]] = ()
     summary_columns: ClassVar[tuple[str, ...]] = ()
+    summary_column_schema: ClassVar[tuple[AnalysisTableColumn, ...]] = ()
     analysis_version: ClassVar[int | float | str | None] = None
     exclusive_group: ClassVar[str | None] = None
 
@@ -752,6 +753,20 @@ class BaseAnalysis(ABC):
         return ordered
 
     @classmethod
+    def get_summary_column_schema(cls) -> tuple[AnalysisTableColumn, ...]:
+        """Return UI/export descriptors for flat analysis-pool summary columns.
+
+        Prefer :attr:`summary_column_schema` when declared. Otherwise fall back to
+        bare name-only descriptors from :attr:`summary_columns`.
+
+        Returns:
+            Tuple of ``AnalysisTableColumn`` entries in pool summary order.
+        """
+        if cls.summary_column_schema:
+            return tuple(cls.summary_column_schema)
+        return tuple(AnalysisTableColumn(name=str(column)) for column in cls.summary_columns)
+
+    @classmethod
     def get_summary_columns(cls) -> tuple[str, ...]:
         """Return flat summary keys intended for analysis-pool tables.
 
@@ -762,9 +777,14 @@ class BaseAnalysis(ABC):
         column names, prepending the pool spec prefix unless a key already
         starts with that prefix.
 
+        When :attr:`summary_column_schema` is non-empty, names come from that
+        roster (including ``visible`` / ``axis_label`` metadata for export).
+
         Returns:
             Tuple of stable analysis-local summary column names.
         """
+        if cls.summary_column_schema:
+            return tuple(column.name for column in cls.summary_column_schema)
         return tuple(str(column) for column in cls.summary_columns)
 
     def get_summary_values(self) -> dict[str, object]:

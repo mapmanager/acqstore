@@ -79,14 +79,34 @@ class RadonVelocityAnalysis(BaseAnalysis):
 
     analysis_name = "radon_velocity"
     analysis_version = 1
-    summary_columns = (
-        "analysis_date",
-        "analysis_time",
-        "analysis_version",
-        "num_windows",
-        "velocity_mean",
-        "velocity_median",
-        "velocity_cv",
+    summary_column_schema: ClassVar[tuple[AnalysisTableColumn, ...]] = (
+        AnalysisTableColumn(name="analysis_date", category="Velocity", visible=False),
+        AnalysisTableColumn(name="analysis_time", category="Velocity", visible=False),
+        AnalysisTableColumn(name="analysis_version", category="Velocity", visible=False),
+        AnalysisTableColumn(
+            name="num_windows",
+            axis_label="Velocity windows",
+            category="Velocity",
+            visible=True,
+        ),
+        AnalysisTableColumn(
+            name="velocity_mean",
+            axis_label="Velocity mean",
+            category="Velocity",
+            visible=True,
+        ),
+        AnalysisTableColumn(
+            name="velocity_median",
+            axis_label="Velocity median",
+            category="Velocity",
+            visible=True,
+        ),
+        AnalysisTableColumn(
+            name="velocity_cv",
+            axis_label="Velocity CV",
+            category="Velocity",
+            visible=True,
+        ),
     )
     exclusive_group = "primary_kymograph"
     detection_params_model: ClassVar[type[BaseModel]] = RadonVelocityDetectionParams

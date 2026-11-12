@@ -8,6 +8,45 @@
     "name": "acqstore-example",
     "version": "1.0.0"
   },
+  "members_table": {
+    "columns": [
+      {
+        "name": "name",
+        "label": "File",
+        "visible": true
+      },
+      {
+        "name": "dimensions",
+        "label": "Dimensions",
+        "visible": true
+      },
+      {
+        "name": "num_channels",
+        "label": "Channels",
+        "visible": true
+      },
+      {
+        "name": "date",
+        "label": "Date",
+        "visible": true
+      },
+      {
+        "name": "time",
+        "label": "Time",
+        "visible": true
+      },
+      {
+        "name": "num_rois",
+        "label": "ROIs",
+        "visible": true
+      },
+      {
+        "name": "analysis_types",
+        "label": "Analyses",
+        "visible": true
+      }
+    ]
+  },
   "members": [
     {
       "id": "image-kymograph-001",
@@ -22,8 +61,17 @@
         "metadata": "metadata/kymograph-001/reference-image.json"
       },
       "summary": {
+        "shape": [30000, 21],
+        "dims": ["y", "x"],
+        "dtype": "uint16",
+        "num_channels": 1,
+        "num_rois": 1,
+        "analysis_types": ["radon_velocity"],
         "accepted": true,
-        "has_reference_image": true
+        "has_reference_image": true,
+        "date": "20251015",
+        "time": "12:23:57",
+        "dimensions": "Y:30000 X:21"
       }
     },
     {
@@ -32,6 +80,19 @@
       "ome_zarr": "images/ordinary-002",
       "resources": {
         "acqimage": "metadata/ordinary-002/acqimage.json"
+      },
+      "summary": {
+        "shape": [64, 64],
+        "dims": ["y", "x"],
+        "dtype": "uint16",
+        "num_channels": 1,
+        "num_rois": 0,
+        "analysis_types": [],
+        "accepted": true,
+        "has_reference_image": false,
+        "date": "",
+        "time": "",
+        "dimensions": "Y:64 X:64"
       }
     }
   ],

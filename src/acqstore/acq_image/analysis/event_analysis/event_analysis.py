@@ -488,19 +488,55 @@ class EventAnalysis(BaseAnalysis):
 
     analysis_name = "event"
     analysis_version = EVENT_SUMMARY_VERSION
-    summary_columns = (
-        "analysis_date",
-        "analysis_time",
-        "analysis_version",
-        "version",
-        "parent_analysis_name",
-        "num_events",
-        "user_events",
-        "rise_events",
-        "fall_events",
-        "transient_events",
-        "nan_gap_events",  # abb in v1 kymflow conversion
-        "mean_duration",
+    summary_column_schema: ClassVar[tuple[AnalysisTableColumn, ...]] = (
+        AnalysisTableColumn(name="analysis_date", category="Event", visible=False),
+        AnalysisTableColumn(name="analysis_time", category="Event", visible=False),
+        AnalysisTableColumn(name="analysis_version", category="Event", visible=False),
+        AnalysisTableColumn(name="version", category="Event", visible=False),
+        AnalysisTableColumn(name="parent_analysis_name", category="Event", visible=False),
+        AnalysisTableColumn(
+            name="num_events",
+            axis_label="Number of events",
+            category="Event",
+            visible=True,
+        ),
+        AnalysisTableColumn(
+            name="user_events",
+            axis_label="Number of user events",
+            category="Event",
+            visible=True,
+        ),
+        AnalysisTableColumn(
+            name="rise_events",
+            axis_label="Number of rise events",
+            category="Event",
+            visible=True,
+        ),
+        AnalysisTableColumn(
+            name="fall_events",
+            axis_label="Number of fall events",
+            category="Event",
+            visible=True,
+        ),
+        AnalysisTableColumn(
+            name="transient_events",
+            axis_label="Number of transient events",
+            category="Event",
+            visible=True,
+        ),
+        AnalysisTableColumn(
+            name="nan_gap_events",
+            axis_label="Number of NaN-gap events",
+            category="Event",
+            visible=True,
+        ),
+        AnalysisTableColumn(
+            name="mean_duration",
+            axis_label="Mean duration (s)",
+            unit="s",
+            category="Event",
+            visible=True,
+        ),
     )
     exclusive_group = None
     depends_on = (RADON_VELOCITY_ANALYSIS_NAME,)
@@ -509,12 +545,16 @@ class EventAnalysis(BaseAnalysis):
         AnalysisTableColumn(
             name="event_id",
             description="Stable event identifier within one analysis.",
+            axis_label="Event ID",
             category="identity",
+            visible=True,
         ),
         AnalysisTableColumn(
             name="event_type",
             description="Event category.",
+            axis_label="Event type",
             category="identity",
+            visible=True,
         ),
         AnalysisTableColumn(
             name="x0",
@@ -522,6 +562,7 @@ class EventAnalysis(BaseAnalysis):
             unit="s",
             axis_label="Time (s)",
             category="identity",
+            visible=True,
         ),
         AnalysisTableColumn(
             name="x1",
@@ -529,6 +570,7 @@ class EventAnalysis(BaseAnalysis):
             unit="s",
             axis_label="Time (s)",
             category="identity",
+            visible=True,
         ),
         AnalysisTableColumn(
             name="duration",
@@ -536,9 +578,15 @@ class EventAnalysis(BaseAnalysis):
             unit="s",
             axis_label="Duration (s)",
             category="identity",
+            visible=True,
         ),
     ) + tuple(
-        AnalysisTableColumn(name=f"{prefix}_{key}", category=category)
+        AnalysisTableColumn(
+            name=f"{prefix}_{key}",
+            axis_label=f"{prefix.capitalize()} {key}",
+            category=category,
+            visible=True,
+        )
         for prefix, category in (
             ("event", "event_stats"),
             ("pre", "pre_stats"),

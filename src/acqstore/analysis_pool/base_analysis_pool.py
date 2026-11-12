@@ -49,6 +49,64 @@ def pool_column_name(prefix: str, summary_key: str) -> str:
     return f"{head}{summary_key}"
 
 
+# Non-experiment-metadata base columns: pool/UI rules (not FieldSchema).
+_POOL_BASE_COLUMN_SCHEMA: dict[str, AnalysisTableColumn] = {
+    "pool_row_id": AnalysisTableColumn(name="pool_row_id", visible=False),
+    "pool_row": AnalysisTableColumn(name="pool_row", visible=False),
+    "name": AnalysisTableColumn(name="name", axis_label="File", visible=True),
+    "path": AnalysisTableColumn(name="path", visible=False),
+    "parent": AnalysisTableColumn(name="parent", axis_label="Parent", visible=True),
+    "grandparent": AnalysisTableColumn(
+        name="grandparent",
+        axis_label="Grandparent",
+        visible=True,
+    ),
+    "accept": AnalysisTableColumn(name="accept", axis_label="Accept", visible=True),
+    "channel": AnalysisTableColumn(name="channel", axis_label="Channel", visible=True),
+    "roi_id": AnalysisTableColumn(name="roi_id", axis_label="ROI", visible=True),
+    "step_y": AnalysisTableColumn(name="step_y", visible=False),
+    "step_x": AnalysisTableColumn(name="step_x", visible=False),
+}
+
+
+def pool_base_column_schema(
+    base_columns: tuple[str, ...],
+) -> tuple[AnalysisTableColumn, ...]:
+    """Build pool base-column descriptors from metadata + pool UI rules.
+
+    Experiment-metadata fields reuse ``FieldSchema.display_name`` / ``visible``.
+    Other base columns use the small pool allowlist in
+    ``_POOL_BASE_COLUMN_SCHEMA``.
+
+    Args:
+        base_columns: Ordered pool base column names.
+
+    Returns:
+        Matching ``AnalysisTableColumn`` tuple.
+    """
+    experiment_fields = {field.name: field for field in EXPERIMENT_METADATA_SCHEMA.fields}
+    columns: list[AnalysisTableColumn] = []
+    for name in base_columns:
+        experiment_field = experiment_fields.get(name)
+        if experiment_field is not None:
+            columns.append(
+                AnalysisTableColumn(
+                    name=name,
+                    description=experiment_field.description,
+                    axis_label=experiment_field.display_name,
+                    category="Metadata",
+                    visible=experiment_field.visible,
+                )
+            )
+            continue
+        fixed = _POOL_BASE_COLUMN_SCHEMA.get(name)
+        if fixed is not None:
+            columns.append(fixed)
+            continue
+        columns.append(AnalysisTableColumn(name=name, visible=False))
+    return tuple(columns)
+
+
 class AnalysisPool:
     """Flat summary table owned by an ``AcqImageList``.
 
@@ -145,16 +203,22 @@ class AnalysisPool:
     def pool_column_schema(cls) -> tuple[AnalysisTableColumn, ...]:
         """Return column descriptors for this pool's DataFrame / CSV export.
 
-        Composes acquisition base columns with prefixed analysis summary columns
-        using the same order as :meth:`pool_column_names`. Metadata is sparse by
-        default; Phase 2 sidecars can enrich descriptors later.
+        Composes base-column UI rules / experiment metadata with analysis
+        ``summary_column_schema`` entries (prefixed for the pool). Export dumps
+        this roster into ``*.columns.json`` without inventing labels.
 
         Returns:
             Tuple of ``AnalysisTableColumn`` entries matching pool column order.
         """
-        return tuple(
-            AnalysisTableColumn(name=name) for name in cls.pool_column_names()
-        )
+        analysis_columns: list[AnalysisTableColumn] = []
+        for pool_column, summary_key, analysis_cls in cls.get_analysis_column_specs():
+            by_name = {
+                column.name: column
+                for column in analysis_cls.get_summary_column_schema()
+            }
+            source = by_name.get(summary_key, AnalysisTableColumn(name=summary_key))
+            analysis_columns.append(source.model_copy(update={"name": pool_column}))
+        return pool_base_column_schema(cls.base_columns) + tuple(analysis_columns)
 
     @classmethod
     def pool_column_schema_json(cls) -> list[dict[str, object]]:

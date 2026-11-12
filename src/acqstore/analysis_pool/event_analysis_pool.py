@@ -23,6 +23,7 @@ import pandas as pd
 from acqstore.acq_image.analysis.event_analysis.event_analysis import EventAnalysis
 from acqstore.acq_image.analysis.model import AnalysisKey, AnalysisTableColumn
 from acqstore.acq_image.metadata import EXPERIMENT_METADATA_SCHEMA, ExperimentMetadata
+from acqstore.analysis_pool.base_analysis_pool import pool_base_column_schema
 from acqstore.schema import ValueType
 
 if TYPE_CHECKING:
@@ -106,20 +107,24 @@ class EventAnalysisPool:
     def pool_column_schema(cls) -> tuple[AnalysisTableColumn, ...]:
         """Return column descriptors for the event pool DataFrame / CSV.
 
-        Composes acquisition base columns, event summary scalars, the row-type
-        column, and :meth:`EventAnalysis.get_table_column_schema` for flattened
-        event rows (same order as :meth:`pool_column_names`).
+        Composes base-column UI rules / experiment metadata, event summary
+        descriptors, the row-type column, and
+        :meth:`EventAnalysis.get_table_column_schema` (same order as
+        :meth:`pool_column_names`).
 
         Returns:
             Tuple of ``AnalysisTableColumn`` entries matching pool column order.
         """
         return (
-            tuple(AnalysisTableColumn(name=name) for name in cls.base_columns)
-            + tuple(
-                AnalysisTableColumn(name=name)
-                for name in EventAnalysis.get_pool_summary_columns()
+            pool_base_column_schema(cls.base_columns)
+            + EventAnalysis.get_summary_column_schema()
+            + (
+                AnalysisTableColumn(
+                    name=cls.row_type_column,
+                    axis_label="Event row type",
+                    visible=True,
+                ),
             )
-            + (AnalysisTableColumn(name=cls.row_type_column),)
             + EventAnalysis.get_table_column_schema()
         )
 

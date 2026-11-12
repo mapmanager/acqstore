@@ -49,6 +49,61 @@ _POOL_COLUMN_SCHEMA_JSON = {
     'sum_intensity': SumIntensityAnalysisPool.pool_column_schema_json,
     'event': EventAnalysisPool.pool_column_schema_json,
 }
+_MEMBERS_TABLE_COLUMNS: tuple[dict[str, Any], ...] = (
+    # Acquisition / fixed image parameters first, then analysis-related columns.
+    {
+        'name': 'name',
+        'label': 'File',
+        'visible': True,
+        'description': 'Member display name (binds to member.name).',
+    },
+    {
+        'name': 'dimensions',
+        'label': 'Dimensions',
+        'visible': True,
+        'description': 'Preformatted axis sizes from member.summary.dimensions.',
+    },
+    {
+        'name': 'num_channels',
+        'label': 'Channels',
+        'visible': True,
+        'description': 'Channel count from member.summary.num_channels.',
+    },
+    {
+        'name': 'date',
+        'label': 'Date',
+        'visible': True,
+        'description': 'Acquisition date (YYYYMMDD) from member.summary.date.',
+    },
+    {
+        'name': 'time',
+        'label': 'Time',
+        'visible': True,
+        'description': 'Acquisition time (HH:MM:SS) from member.summary.time.',
+    },
+    {
+        'name': 'num_rois',
+        'label': 'ROIs',
+        'visible': True,
+        'description': 'ROI count from member.summary.num_rois.',
+    },
+    {
+        'name': 'analysis_types',
+        'label': 'Analyses',
+        'visible': True,
+        'description': 'Analysis type names from member.summary.analysis_types.',
+    },
+)
+
+
+def members_table_document() -> dict[str, Any]:
+    """Return the static members-table column catalog for collection.json.
+
+    Returns:
+        ``members_table`` object with ordered column descriptors. Runtime-only
+        UI columns (load state, unload) are intentionally omitted.
+    """
+    return {'columns': [dict(column) for column in _MEMBERS_TABLE_COLUMNS]}
 
 
 def _with_trailing_collection_ids(column_names: list[str]) -> list[str]:
@@ -419,15 +474,27 @@ class AcqStoreOmeZarrImageExporter:
             Untyped summary object for collection discovery.
         """
         header = acq_image.pixels.header
+        # Same source as acqimage.json image_metadata (non-authoritative copy).
+        image_metadata = acq_image.get_metadata_section('acq_image_header').get_values()
+        shape = [int(value) for value in header.shape]
+        dims = [str(dim).lower() for dim in header.dims]
+        date = str(image_metadata.get('date') or '')
+        time = str(image_metadata.get('time') or '')
         return {
-            'shape': [int(value) for value in header.shape],
-            'dims': [str(dim).lower() for dim in header.dims],
+            'shape': shape,
+            'dims': dims,
             'dtype': str(header.dtype),
             'num_channels': int(header.num_channels),
             'num_rois': int(acq_image.rois.num_rois),
             'analysis_types': sorted({str(item['type']) for item in analyses}),
             'accepted': bool(acq_image.get_schema_row()['accept']),
             'has_reference_image': bool(acq_image.images.has_reference_image),
+            'date': date,
+            'time': time,
+            # Display-ready dimensions so viewers need not zip dims+shape.
+            'dimensions': ' '.join(
+                f'{dim.upper()}:{size}' for dim, size in zip(dims, shape, strict=True)
+            ),
         }
 
     @staticmethod
@@ -603,6 +670,7 @@ class AcqStoreOmeZarrCollectionExporter:
             'name': self._name or self._default_name(acq_image_list),
             'created': datetime.now(UTC).replace(microsecond=0).isoformat().replace('+00:00', 'Z'),
             'producer': {'name': 'acqstore'},
+            'members_table': members_table_document(),
             'members': results,
         }
         if table_resources:

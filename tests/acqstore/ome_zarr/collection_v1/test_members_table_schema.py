@@ -1,0 +1,104 @@
+"""Tests for collection members-table column catalog and summary discovery fields."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+
+from acqstore.acq_image.acq_image import AcqImage
+from acqstore.acq_image.acq_image_list import AcqImageList
+from acqstore.acq_image.io.ome_zarr_collection_v1.exporter import (
+    AcqStoreOmeZarrCollectionExporter,
+    members_table_document,
+)
+from acqstore.acq_image.io.ome_zarr_collection_v1.validator import (
+    get_schema_path,
+    validate_collection,
+)
+
+
+def test_members_table_document_lists_static_discovery_columns() -> None:
+    """Catalog names, labels, and visibility are owned by AcqStore."""
+    catalog = members_table_document()
+    columns = catalog['columns']
+    assert [column['name'] for column in columns] == [
+        'name',
+        'dimensions',
+        'num_channels',
+        'date',
+        'time',
+        'num_rois',
+        'analysis_types',
+    ]
+    assert [column['label'] for column in columns] == [
+        'File',
+        'Dimensions',
+        'Channels',
+        'Date',
+        'Time',
+        'ROIs',
+        'Analyses',
+    ]
+    assert all(column['visible'] is True for column in columns)
+    # Runtime-only UI columns stay out of the export contract.
+    assert 'pixels' not in {column['name'] for column in columns}
+    assert 'unload' not in {column['name'] for column in columns}
+
+
+def test_export_writes_members_table_and_summary_date_time(
+    tmp_path: Path,
+    make_acq_image: Callable[..., AcqImage],
+    make_acq_image_list: Callable[..., AcqImageList],
+) -> None:
+    """Export denormalizes acquisition date/time into member.summary."""
+    image = make_acq_image()
+    header_section = image.get_metadata_section('acq_image_header')
+    header_section._header = replace(
+        header_section._header,
+        date='20251015',
+        time='12:23:57',
+    )
+    destination = tmp_path / 'members-table.ome.zarr'
+
+    AcqStoreOmeZarrCollectionExporter(destination).export(make_acq_image_list(image))
+
+    manifest = json.loads((destination / 'acqstore' / 'collection.json').read_text())
+    assert manifest['members_table'] == members_table_document()
+    summary = manifest['members'][0]['summary']
+    assert summary['date'] == '20251015'
+    assert summary['time'] == '12:23:57'
+    assert 'acquired' not in summary
+    assert summary['dimensions'] == 'Y:32 X:24'
+    assert summary['dimensions'] == ' '.join(
+        f'{dim.upper()}:{size}'
+        for dim, size in zip(summary['dims'], summary['shape'], strict=True)
+    )
+    acqimage = json.loads(
+        (destination / manifest['members'][0]['resources']['acqimage']).read_text()
+    )
+    assert acqimage['image_metadata']['date'] == '20251015'
+    assert acqimage['image_metadata']['time'] == '12:23:57'
+    validate_collection(destination, get_schema_path())
+
+
+def test_export_writes_empty_summary_date_time_when_absent(
+    tmp_path: Path,
+    make_acq_image: Callable[..., AcqImage],
+    make_acq_image_list: Callable[..., AcqImageList],
+) -> None:
+    """Missing acquisition fields export as empty strings, not omitted keys."""
+    image = make_acq_image()
+    destination = tmp_path / 'empty-acquired.ome.zarr'
+
+    AcqStoreOmeZarrCollectionExporter(destination).export(make_acq_image_list(image))
+
+    summary = json.loads((destination / 'acqstore' / 'collection.json').read_text())[
+        'members'
+    ][0]['summary']
+    assert summary['date'] == ''
+    assert summary['time'] == ''
+    assert 'acquired' not in summary
+    assert summary['dimensions'] == 'Y:32 X:24'
+    validate_collection(destination, get_schema_path())

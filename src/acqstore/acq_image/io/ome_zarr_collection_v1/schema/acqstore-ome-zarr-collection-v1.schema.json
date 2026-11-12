@@ -441,6 +441,70 @@
       "minItems": 1,
       "items": { "$ref": "#/$defs/columnDescriptor" }
     },
+    "membersTableColumn": {
+      "title": "Collection members-table column descriptor",
+      "description": "Static discovery column for the one-row-per-member index table. name is the stable bind key; label is the display header. Runtime-only UI columns (load state, unload) are not part of this catalog. Binding: name binds to member.name; all other catalog names bind to member.summary[name] (dimensions is a preformatted display string from the exporter).",
+      "type": "object",
+      "required": ["name", "label", "visible"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "visible": { "type": "boolean" },
+        "description": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "membersTable": {
+      "title": "Collection members table catalog",
+      "description": "Ordered static column catalog for the collection member index table. Does not include browser runtime columns.",
+      "type": "object",
+      "required": ["columns"],
+      "properties": {
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/membersTableColumn" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "memberSummary": {
+      "title": "Member discovery summary",
+      "description": "Non-authoritative discovery index for one collection member. Full image metadata remains in acqimage.json. date and time are acquisition stamps denormalized for the members table; dimensions is an exporter-preformatted display string.",
+      "type": "object",
+      "properties": {
+        "shape": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 }
+        },
+        "dims": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "dtype": { "type": "string", "minLength": 1 },
+        "num_channels": { "type": "integer", "minimum": 0 },
+        "num_rois": { "type": "integer", "minimum": 0 },
+        "analysis_types": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "accepted": { "type": "boolean" },
+        "has_reference_image": { "type": "boolean" },
+        "date": {
+          "type": "string",
+          "description": "Acquisition date (YYYYMMDD); empty when unknown."
+        },
+        "time": {
+          "type": "string",
+          "description": "Acquisition time (HH:MM:SS); empty when unknown."
+        },
+        "dimensions": {
+          "type": "string",
+          "description": "Display string such as Y:30000 X:21."
+        }
+      },
+      "additionalProperties": false
+    },
     "csvResource": {
       "type": "object",
       "required": ["id", "media_type", "path"],
@@ -478,7 +542,7 @@
         "ome_zarr": { "$ref": "#/$defs/relativePath" },
         "resources": { "$ref": "#/$defs/memberResources" },
         "reference_image": { "$ref": "#/$defs/referenceImageLink" },
-        "summary": { "$ref": "#/$defs/jsonObject" }
+        "summary": { "$ref": "#/$defs/memberSummary" }
       },
       "additionalProperties": false
     },
@@ -495,7 +559,7 @@
     "collection": {
       "title": "collection.json",
       "type": "object",
-      "required": ["format", "version", "id", "name", "members"],
+      "required": ["format", "version", "id", "name", "members", "members_table"],
       "properties": {
         "format": { "const": "acqstore-ome-zarr-collection" },
         "version": { "const": 1 },
@@ -507,6 +571,7 @@
           "type": "array",
           "items": { "$ref": "#/$defs/member" }
         },
+        "members_table": { "$ref": "#/$defs/membersTable" },
         "resources": { "$ref": "#/$defs/collectionResources" },
         "metadata": { "$ref": "#/$defs/jsonObject" }
       },
