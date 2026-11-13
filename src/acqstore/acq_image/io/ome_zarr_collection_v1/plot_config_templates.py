@@ -10,20 +10,52 @@ NICEPOOL_TEMPLATES: dict[str, list[dict[str, Any]]] = {
     'velocity': [
         {
             'name': 'Velocity Default',
-            'state': {'layout': '1x1', 'plots': [{'plotType': 'swarm', 'yColumn': 'velocity_mean', 'groupColumn': 'grandparent'}]},
-        }
+            'state': {
+                'layout': '1x1',
+                'plots': [
+                    {
+                        'plotType': 'swarm',
+                        'yColumn': 'velocity_mean',
+                        'groupColumn': 'grandparent',
+                        'useAbsoluteValue': True,
+                        'preFilters': {
+                            'accept': True,
+                            'roi_id': 1,
+                        },
+                    },
+                ],
+            },
+        },
     ],
     'sum_intensity': [
         {
             'name': 'Diameter Default',
-            'state': {'layout': '1x1', 'plots': [{'plotType': 'scatter', 'xColumn': 'onset_time_sec', 'yColumn': 'peak_value'}]},
-        }
+            'state': {
+                'layout': '1x1',
+                'plots': [
+                    {
+                        'plotType': 'scatter',
+                        'xColumn': 'onset_time_sec',
+                        'yColumn': 'peak_value',
+                    },
+                ],
+            },
+        },
     ],
     'event': [
         {
             'name': 'Event Default',
-            'state': {'layout': '1x1', 'plots': [{'plotType': 'swarm', 'yColumn': 'duration', 'groupColumn': 'grandparent'}]},
-        }
+            'state': {
+                'layout': '1x1',
+                'plots': [
+                    {
+                        'plotType': 'swarm',
+                        'yColumn': 'duration',
+                        'groupColumn': 'grandparent',
+                    },
+                ],
+            },
+        },
     ],
 }
 
