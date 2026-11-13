@@ -48,8 +48,49 @@
         },
         "columns": {
           "$ref": "#/$defs/plotConfigLink"
+        },
+        "nicepool_dataset": {
+          "$ref": "#/$defs/plotConfigLink"
         }
       },
+      "additionalProperties": false
+    },
+    "nicePoolDataset": {
+      "type": "object",
+      "description": "Optional NicePool DatasetInput recipe companion (preFilterColumns and/or aggregation). Distinct from plot presets in *.nicepool.json.",
+      "properties": {
+        "preFilterColumns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "aggregation": {
+          "type": "object",
+          "properties": {
+            "groupByColumn": {
+              "type": "string",
+              "minLength": 1
+            },
+            "preserveColumns": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "groupByColumn",
+            "preserveColumns"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [],
       "additionalProperties": false
     },
     "xyOverlay": {

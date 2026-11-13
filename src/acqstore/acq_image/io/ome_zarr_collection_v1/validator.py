@@ -231,6 +231,50 @@ def _validate_plot_config(
             raise ConformanceError(f'Plot config {path} references missing CSV columns: {sorted(missing)}')
 
 
+def _validate_nicepool_dataset(
+    root: Path,
+    owner: dict[str, Any],
+    schema: dict[str, Any],
+) -> None:
+    """Validate an optional NicePool dataset recipe companion and CSV refs.
+
+    Args:
+        root: Collection root.
+        owner: Collection table descriptor declaring ``nicepool_dataset``.
+        schema: Canonical schema including ``nicePoolDataset``.
+
+    Raises:
+        ConformanceError: If the payload or a CSV column reference is invalid.
+    """
+    link = owner.get('nicepool_dataset')
+    if link is None:
+        return
+    path = resolve_existing(root, link['path'], 'nicepool dataset')
+    try:
+        payload = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        raise ConformanceError(f'Cannot read nicepool dataset {path}: {exc}') from exc
+    payload_schema = {key: value for key, value in schema.items() if key != 'oneOf'}
+    payload_schema['$ref'] = '#/$defs/nicePoolDataset'
+    schema_validate(Draft202012Validator(payload_schema), payload, link['path'])
+    csv_path = resolve_existing(root, owner['path'], 'nicepool dataset CSV resource')
+    try:
+        with csv_path.open(encoding='utf-8', newline='') as stream:
+            columns = set(next(csv.reader(stream)))
+    except (OSError, UnicodeError, StopIteration, csv.Error) as exc:
+        raise ConformanceError(f'Cannot read CSV header {csv_path}: {exc}') from exc
+    references: set[str] = set(payload.get('preFilterColumns', []))
+    aggregation = payload.get('aggregation')
+    if aggregation is not None:
+        references.add(aggregation['groupByColumn'])
+        references.update(aggregation['preserveColumns'])
+    missing = references - columns
+    if missing:
+        raise ConformanceError(
+            f'Nicepool dataset {path} references missing CSV columns: {sorted(missing)}'
+        )
+
+
 def validate_collection(root: Path, schema_path: Path) -> None:
     """Validate one complete AcqStore v1 additive resource graph.
 
@@ -270,6 +314,7 @@ def validate_collection(root: Path, schema_path: Path) -> None:
                 )
             resolve_existing(root, columns_link["path"], "collection columns companion")
         _validate_plot_config(root, resource, [resource], schema, "nicePoolConfig")
+        _validate_nicepool_dataset(root, resource, schema)
 
     for member in members:
         image_id = member["id"]

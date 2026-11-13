@@ -12,7 +12,10 @@ from acqstore.acq_image.analysis.diameter_analysis.diameter_analysis import Diam
 from acqstore.acq_image.analysis.sum_intensity_analysis.sum_intensity_analysis import SumIntensityAnalysis
 from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import RadonVelocityAnalysis
 from acqstore.acq_image.io.ome_zarr_collection_v1.exporter import AcqStoreOmeZarrCollectionExporter
-from acqstore.acq_image.io.ome_zarr_collection_v1.plot_config_templates import NICEPOOL_TEMPLATES
+from acqstore.acq_image.io.ome_zarr_collection_v1.plot_config_templates import (
+    NICEPOOL_DATASET_TEMPLATES,
+    NICEPOOL_TEMPLATES,
+)
 from acqstore.acq_image.io.ome_zarr_collection_v1.validator import ConformanceError, get_schema_path, validate_collection
 
 
@@ -76,10 +79,10 @@ def test_nicepool_templates_validate_csv_references(plotted_collection, table_id
     # Isolate each preset using an explicit CSV with its required fields.
     preset_header = (
         'velocity_mean,treatment,accept,roi_id,hr_lomb_bpm,hr_agreement_agree_ok,'
-        'grandparent,onset_time_sec,peak_value,duration'
+        'grandparent,onset_time_sec,peak_value,duration,event_type'
     )
     (root / 'tables/preset.csv').write_text(
-        f'{preset_header}\n2,14d Saline,True,1,300,True,parent,0,1,3\n'
+        f'{preset_header}\n2,14d Saline,True,1,300,True,parent,0,1,3,user\n'
     )
     (root / 'tables/preset.columns.json').write_text(
         json.dumps(
@@ -240,5 +243,63 @@ def test_rejects_invalid_nicepool_companion(plotted_collection, failure):
     else:
         payload[0]['state']['plots'][0]['groupColumn'] = 'absent'
         path.write_text(json.dumps(payload))
+    with pytest.raises(ConformanceError):
+        validate_collection(root, get_schema_path())
+
+
+@pytest.mark.parametrize('failure', ['missing', 'shape', 'unknown_field', 'column', 'aggregation_shape'])
+def test_rejects_invalid_nicepool_dataset_companion(plotted_collection, failure):
+    root, _ = plotted_collection
+    path = root / 'acqstore/collection.json'
+    manifest = _read(path)
+    header = 'event_type,treatment,duration'
+    (root / 'tables/event-dataset.csv').write_text(f'{header}\nuser,saline,1\n')
+    (root / 'tables/event-dataset.columns.json').write_text(
+        json.dumps(
+            [
+                {
+                    'name': name,
+                    'description': '',
+                    'unit': None,
+                    'axis_label': None,
+                    'category': None,
+                    'visible': True,
+                }
+                for name in header.split(',')
+            ]
+        )
+    )
+    dataset_path = root / 'tables/event.nicepool.dataset.json'
+    dataset_path.write_text(json.dumps(NICEPOOL_DATASET_TEMPLATES['event']))
+    manifest['resources']['tables'] = [
+        {
+            'id': 'event',
+            'media_type': 'text/csv',
+            'path': 'tables/event-dataset.csv',
+            'columns': {
+                'media_type': 'application/json',
+                'path': 'tables/event-dataset.columns.json',
+            },
+            'nicepool_dataset': {
+                'media_type': 'application/json',
+                'path': 'tables/event.nicepool.dataset.json',
+            },
+        }
+    ]
+    path.write_text(json.dumps(manifest))
+    if failure == 'missing':
+        dataset_path.unlink()
+    elif failure == 'shape':
+        dataset_path.write_text('[]')
+    elif failure == 'unknown_field':
+        payload = _read(dataset_path)
+        payload['unexpected'] = True
+        dataset_path.write_text(json.dumps(payload))
+    elif failure == 'column':
+        payload = _read(dataset_path)
+        payload['aggregation']['groupByColumn'] = 'absent'
+        dataset_path.write_text(json.dumps(payload))
+    else:
+        dataset_path.write_text(json.dumps({'aggregation': {'groupByColumn': 'treatment'}}))
     with pytest.raises(ConformanceError):
         validate_collection(root, get_schema_path())

@@ -28,7 +28,11 @@ from acqstore.analysis_pool.event_analysis_pool import EventAnalysisPool
 from acqstore.analysis_pool.sum_intensity_analysis_pool import SumIntensityAnalysisPool
 from acqstore.analysis_pool.velocity_analysis_pool import VelocityAnalysisPool
 
-from .plot_config_templates import NICEPOOL_TEMPLATES, PLOTLY_TEMPLATES
+from .plot_config_templates import (
+    NICEPOOL_DATASET_TEMPLATES,
+    NICEPOOL_TEMPLATES,
+    PLOTLY_TEMPLATES,
+)
 from .validator import columns_sidecar_relative, get_schema_path, validate_collection
 
 if TYPE_CHECKING:
@@ -821,6 +825,17 @@ class AcqStoreOmeZarrCollectionExporter:
                 resources[-1]['plot_config'] = {
                     'media_type': 'application/json',
                     'path': plot_relative.as_posix(),
+                }
+            dataset_template = NICEPOOL_DATASET_TEMPLATES.get(resource_id)
+            if dataset_template is not None:
+                dataset_relative = Path('tables') / f'{resource_id}.nicepool.dataset.json'
+                AcqStoreOmeZarrImageExporter._write_json(
+                    staged / dataset_relative,
+                    dataset_template,
+                )
+                resources[-1]['nicepool_dataset'] = {
+                    'media_type': 'application/json',
+                    'path': dataset_relative.as_posix(),
                 }
         return resources
 

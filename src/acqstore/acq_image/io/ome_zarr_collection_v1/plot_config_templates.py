@@ -2,6 +2,10 @@
 
 Defaults live here; consumers load the declared JSON companions. Peak-event
 overlay execution belongs to the viewer, not this producer.
+
+``NICEPOOL_TEMPLATES`` are plot presets (``*.nicepool.json``).
+``NICEPOOL_DATASET_TEMPLATES`` are optional DatasetInput recipes
+(``*.nicepool.dataset.json``), currently event-only.
 """
 
 from typing import Any
@@ -56,7 +60,10 @@ NICEPOOL_TEMPLATES: dict[str, list[dict[str, Any]]] = {
                     {
                         'plotType': 'swarm',
                         'yColumn': 'duration',
-                        'groupColumn': 'grandparent',
+                        'groupColumn': 'treatment',
+                        'preFilters': {
+                            'event_type': 'user',
+                        },
                     },
                 ],
             },
@@ -77,6 +84,18 @@ NICEPOOL_TEMPLATES: dict[str, list[dict[str, Any]]] = {
             },
         },
     ],
+}
+
+# Event-only DatasetInput recipe. ``treatment`` is the intentional editable
+# aggregation group-by default (not ``grandparent``).
+NICEPOOL_DATASET_TEMPLATES: dict[str, dict[str, Any]] = {
+    'event': {
+        'preFilterColumns': ['event_type'],
+        'aggregation': {
+            'groupByColumn': 'treatment',
+            'preserveColumns': [],
+        },
+    },
 }
 
 PLOTLY_TEMPLATES: dict[str, list[dict[str, Any]]] = {

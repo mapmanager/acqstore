@@ -88,7 +88,7 @@ Each `members[]` object has:
 | `reference_image` | optional | First-class reference-image link; see section 8. |
 | `summary` | optional | Untyped, denormalized discovery object. Never authoritative for OME-NGFF interpretation. |
 
-Collection-level `resources.tables[]` are generic CSV links. Each has a stable `id`, `media_type` equal to `text/csv`, and an explicit `path`. V1 assigns no domain semantics or column schema to tables such as velocity or sum-intensity pools. Optional `plot_config` companions declare how to plot their columns. Full column schemas and human-readable column labels remain deferred.
+Collection-level `resources.tables[]` are generic CSV links. Each has a stable `id`, `media_type` equal to `text/csv`, and an explicit `path`. V1 assigns no domain semantics or column schema to tables such as velocity or sum-intensity pools. Optional `plot_config` companions declare how to plot their columns; optional `nicepool_dataset` companions declare NicePool dataset recipes. Full column schemas and human-readable column labels remain deferred.
 
 The AcqStore exporter writes a pool table only when that pool contains at least
 one completed analysis result. Its exported pool tables include
@@ -193,9 +193,23 @@ declared links and MUST NOT infer filenames or substitute hardcoded defaults.
 Collection companions contain `NicePoolPresetDefinition[]`; the first definition
 is the default. The exporter writes `tables/{id}.nicepool.json` for eligible
 velocity, sum-intensity, and event tables. Defaults are Velocity Default
-(`velocity_mean` grouped by `grandparent`, swarm), Diameter Default
+(`velocity_mean` grouped by `treatment`, swarm), Diameter Default
 (`onset_time_sec` versus `peak_value`, scatter), and Event Default (`duration`
-grouped by `grandparent`, swarm).
+grouped by `treatment`, swarm, with `event_type` prefilter `user`).
+
+### Optional NicePool dataset companions (compatible v1 extension)
+
+Each collection table entry MAY also include a `nicepool_dataset` link with the
+same `{ media_type, path }` shape as `plot_config` / `columns`. The linked file
+is a NicePool `DatasetInput` recipe (`preFilterColumns` and/or `aggregation`),
+not a plot preset. Presets stay in `*.nicepool.json`; dataset recipes use
+`tables/{id}.nicepool.dataset.json`. Clients MUST follow declared links only and
+MUST NOT invent dataset defaults when the link is absent.
+
+The exporter currently writes an event-only dataset companion with
+`preFilterColumns: ["event_type"]` and
+`aggregation: { groupByColumn: "treatment", preserveColumns: [] }`. Velocity and
+sum-intensity tables do not advertise `nicepool_dataset`.
 
 Analysis companions contain current `XYPlotSpec[]`, including overlay descriptors.
 The exporter writes `analysis/{image_id}/plots/{analysis_id}.plotly.json` for each
@@ -207,11 +221,11 @@ in the viewer; scientific parameters and summaries remain free-form and unchange
 The packaged JSON Schema validates companion payload shapes as well as strict
 manifest objects. Collection validation checks companion existence, source
 resources, and every referenced CSV column (including NicePool grouping, color,
-and prefilter columns). Missing columns fail export rather than silently omitting
-a matching template. Templates live in `plot_config_templates.py`, searchable as
-“Collection v1 plot config templates”. Output is validated in staging before
-replacing an existing destination. `jsonschema` is a runtime dependency because
-export invokes this validation.
+prefilter columns, and dataset recipe columns). Missing columns fail export
+rather than silently omitting a matching template. Templates live in
+`plot_config_templates.py`, searchable as “Collection v1 plot config templates”.
+Output is validated in staging before replacing an existing destination.
+`jsonschema` is a runtime dependency because export invokes this validation.
 
 ## 11. Deferred from v1
 

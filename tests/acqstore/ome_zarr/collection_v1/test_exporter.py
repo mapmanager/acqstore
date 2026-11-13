@@ -113,6 +113,7 @@ def test_exports_roi_analysis_and_csv_resource(
     assert all((destination / resource['path']).is_file() for resource in collection_tables)
     preset = json.loads((destination / collection_tables[0]['plot_config']['path']).read_text())
     assert preset[0]['name'] == 'Velocity Default'
+    assert 'nicepool_dataset' not in collection_tables[0]
     velocity = pd.read_csv(destination / collection_tables[0]['path'])
     assert set(velocity['acq_image_id']) == {member['id']}
     assert set(velocity['roi_id']) == {roi_id}
@@ -327,6 +328,19 @@ def test_exports_collection_event_table_with_no_events_and_event_rows(
     preset = json.loads((destination / event_resources[0]['plot_config']['path']).read_text())
     assert preset[0]['name'] == 'Event Default'
     assert preset[0]['state']['plots'][0]['yColumn'] == 'duration'
+    assert preset[0]['state']['plots'][0]['groupColumn'] == 'treatment'
+    assert preset[0]['state']['plots'][0]['preFilters'] == {'event_type': 'user'}
+    assert 'dataLevel' not in preset[0]['state']['plots'][0]
+    dataset_link = event_resources[0]['nicepool_dataset']
+    assert dataset_link == {
+        'media_type': 'application/json',
+        'path': 'tables/event.nicepool.dataset.json',
+    }
+    dataset = json.loads((destination / dataset_link['path']).read_text())
+    assert dataset == {
+        'preFilterColumns': ['event_type'],
+        'aggregation': {'groupByColumn': 'treatment', 'preserveColumns': []},
+    }
     event_table = pd.read_csv(destination / event_resources[0]['path'])
     analyzed = event_table.loc[event_table['event_row_type'] != 'not_analyzed']
     assert set(analyzed['event_row_type']) == {'no_events', 'event'}
