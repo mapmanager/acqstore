@@ -74,8 +74,13 @@ def test_nicepool_templates_validate_csv_references(plotted_collection, table_id
     path = root / 'acqstore/collection.json'
     manifest = _read(path)
     # Isolate each preset using an explicit CSV with its required fields.
-    preset_header = 'velocity_mean,grandparent,onset_time_sec,peak_value,duration'
-    (root / 'tables/preset.csv').write_text(f'{preset_header}\n2,parent,0,1,3\n')
+    preset_header = (
+        'velocity_mean,treatment,accept,roi_id,hr_lomb_bpm,hr_agreement_agree_ok,'
+        'grandparent,onset_time_sec,peak_value,duration'
+    )
+    (root / 'tables/preset.csv').write_text(
+        f'{preset_header}\n2,14d Saline,True,1,300,True,parent,0,1,3\n'
+    )
     (root / 'tables/preset.columns.json').write_text(
         json.dumps(
             [

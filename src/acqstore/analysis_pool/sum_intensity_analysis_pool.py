@@ -44,6 +44,7 @@ class SumIntensityAnalysisPool:
     """
 
     experiment_metadata_columns: tuple[str, ...] = (
+        "treatment",
         "age",
         "sex",
         "branch_order",
@@ -59,6 +60,7 @@ class SumIntensityAnalysisPool:
         "parent",
         "grandparent",
         "condition",
+        "treatment",
         "genotype",
         "age",
         "sex",

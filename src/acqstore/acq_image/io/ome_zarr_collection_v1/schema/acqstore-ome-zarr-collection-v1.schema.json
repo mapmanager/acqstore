@@ -473,7 +473,7 @@
     },
     "memberSummary": {
       "title": "Member discovery summary",
-      "description": "Non-authoritative discovery index for one collection member. Full image metadata remains in acqimage.json. date and time are acquisition stamps denormalized for the members table; dimensions is an exporter-preformatted display string.",
+      "description": "Non-authoritative discovery index for one collection member. Full image metadata remains in acqimage.json. date and time are acquisition stamps denormalized for the members table; treatment is denormalized from experiment_metadata; dimensions is an exporter-preformatted display string.",
       "type": "object",
       "properties": {
         "shape": {
@@ -504,6 +504,10 @@
         "time": {
           "type": "string",
           "description": "Acquisition time (HH:MM:SS); empty when unknown."
+        },
+        "treatment": {
+          "type": "string",
+          "description": "Treatment from experiment_metadata; empty when unknown."
         },
         "dimensions": {
           "type": "string",

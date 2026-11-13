@@ -11,6 +11,17 @@ from acqstore.acq_image.io.ome_zarr_collection_v1.exporter import (
 )
 
 
+def _print_progress(completed: int, total: int, message: str) -> None:
+    """Print one short progress line for load or export.
+
+    Args:
+        completed: Completed item count.
+        total: Total item count.
+        message: Short status text.
+    """
+    print(f'[{completed}/{total}] {message}', flush=True)
+
+
 def main() -> int:
     """Load acquisition images and export a v1 collection.
 
@@ -24,17 +35,21 @@ def main() -> int:
     parser.add_argument('--overwrite', action='store_true', help='Replace an existing destination.')
     args = parser.parse_args()
 
+    print(f'Loading source: {args.source}', flush=True)
     images = AcqImageList(
         str(args.source),
         load_images=True,
         load_analysis_csv=True,
     )
+    print(f'Loaded {len(images)} file(s)', flush=True)
+
+    print(f'Exporting to: {args.destination}', flush=True)
     destination = AcqStoreOmeZarrCollectionExporter(
         args.destination,
         name=args.name,
         overwrite=args.overwrite,
-    ).export(images)
-    print(destination)
+    ).export(images, progress_callback=_print_progress)
+    print(destination, flush=True)
     return 0
 
 

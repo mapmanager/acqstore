@@ -15,6 +15,7 @@ import tempfile
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -80,6 +81,12 @@ _MEMBERS_TABLE_COLUMNS: tuple[dict[str, Any], ...] = (
         'label': 'Time',
         'visible': True,
         'description': 'Acquisition time (HH:MM:SS) from member.summary.time.',
+    },
+    {
+        'name': 'treatment',
+        'label': 'Treatment',
+        'visible': True,
+        'description': 'Treatment from member.summary.treatment.',
     },
     {
         'name': 'num_rois',
@@ -477,12 +484,17 @@ class AcqStoreOmeZarrImageExporter:
             Untyped summary object for collection discovery.
         """
         header = acq_image.pixels.header
-        # Same source as acqimage.json image_metadata (non-authoritative copy).
+        # Same sources as acqimage.json image_metadata / experiment_metadata
+        # (non-authoritative discovery copies for the members table).
         image_metadata = acq_image.get_metadata_section('acq_image_header').get_values()
+        experiment_metadata = acq_image.get_metadata_section(
+            'experiment_metadata'
+        ).get_values()
         shape = [int(value) for value in header.shape]
         dims = [str(dim).lower() for dim in header.dims]
         date = str(image_metadata.get('date') or '')
         time = str(image_metadata.get('time') or '')
+        treatment = str(experiment_metadata.get('treatment') or '')
         analysis_types = sorted({str(item['type']) for item in analyses})
         return {
             'shape': shape,
@@ -497,6 +509,7 @@ class AcqStoreOmeZarrImageExporter:
             'has_reference_image': bool(acq_image.images.has_reference_image),
             'date': date,
             'time': time,
+            'treatment': treatment,
             # Display-ready dimensions so viewers need not zip dims+shape.
             'dimensions': ' '.join(
                 f'{dim.upper()}:{size}' for dim, size in zip(dims, shape, strict=True)
@@ -600,11 +613,20 @@ class AcqStoreOmeZarrCollectionExporter:
         self._overwrite = overwrite
         self._zarr_format = zarr_format
 
-    def export(self, acq_image_list: AcqImageList) -> Path:
+    def export(
+        self,
+        acq_image_list: AcqImageList,
+        *,
+        progress_callback: Callable[[int, int, str], None] | None = None,
+    ) -> Path:
         """Export a non-empty acquisition list as one v1 collection.
 
         Args:
             acq_image_list: Fully loaded source collection.
+            progress_callback: Optional ``(completed, total, message)`` callback.
+                ``total`` is the member count. Called after each member image is
+                written, then for coarse post-image phases (tables, validate,
+                install).
 
         Returns:
             Resolved completed collection path.
@@ -619,6 +641,13 @@ class AcqStoreOmeZarrCollectionExporter:
         if self._destination.exists() and not self._overwrite:
             raise FileExistsError(f'Destination already exists: {self._destination}')
 
+        total = len(members)
+
+        def report(completed: int, message: str) -> None:
+            if progress_callback is not None:
+                progress_callback(completed, total, message)
+
+        report(0, f'Starting export of {total} image(s)')
         self._destination.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
             prefix=f'.{self._destination.name}.staging-',
@@ -626,10 +655,18 @@ class AcqStoreOmeZarrCollectionExporter:
         ) as temporary_directory:
             staged = Path(temporary_directory) / self._destination.name
             staged.mkdir()
-            self._build(acq_image_list, members, staged)
+            self._build(
+                acq_image_list,
+                members,
+                staged,
+                progress_callback=progress_callback,
+            )
+            report(total, 'Validating collection')
             validate_collection(staged, get_schema_path())
             self._validate_ome_images(staged)
+            report(total, 'Installing destination')
             self._install(staged)
+        report(total, 'Export complete')
         return self._destination
 
     def _build(
@@ -637,6 +674,8 @@ class AcqStoreOmeZarrCollectionExporter:
         acq_image_list: AcqImageList,
         members: tuple[AcqImage, ...],
         staged: Path,
+        *,
+        progress_callback: Callable[[int, int, str], None] | None = None,
     ) -> None:
         """Build a complete collection in a staging directory.
 
@@ -644,13 +683,15 @@ class AcqStoreOmeZarrCollectionExporter:
             acq_image_list: Source collection owning analysis pools.
             members: Ordered source image snapshot.
             staged: Empty staging root.
+            progress_callback: Optional ``(completed, total, message)`` callback.
 
         Returns:
             None.
         """
+        total = len(members)
         results: list[dict[str, Any]] = []
         table_identity: dict[tuple[str, int], str] = {}
-        for acq_image in members:
+        for index, acq_image in enumerate(members, start=1):
             image_id = str(uuid.uuid4())
             image_exporter = AcqStoreOmeZarrImageExporter(
                 staged,
@@ -664,6 +705,14 @@ class AcqStoreOmeZarrCollectionExporter:
                     if key in table_identity:
                         raise ValueError(f'Duplicate analysis-table identity: {key!r}')
                     table_identity[key] = image_id
+            if progress_callback is not None:
+                progress_callback(
+                    index,
+                    total,
+                    f'Wrote image {acq_image.name}',
+                )
+        if progress_callback is not None:
+            progress_callback(total, total, 'Writing collection tables')
         table_resources = self._export_collection_tables(
             acq_image_list,
             staged,

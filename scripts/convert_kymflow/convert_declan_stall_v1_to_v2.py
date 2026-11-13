@@ -1,15 +1,16 @@
-"""Convert Declan stall kymflow v1 folder layout into current AcqStore v2 layout.
+"""Convert Declan stall kymflow v1 folder layout into current AcqStore layout.
 
 This is a one-off migration script for a fixed dataset. Paths and pass toggles
-are hard-coded below (no CLI). ``_v1`` is read-only; writes go only to ``_v2``.
+are hard-coded below (no CLI). ``SRC_V1`` is read-only; writes go only to
+``DST_V2`` (currently the ``declan-stall-v3`` folder).
 
 Pass plan:
   0 - Mirror raw ``*.tif`` and Olympus ``*.txt`` (same relative hierarchy)
   1 - Sidecar shell: experiment metadata + accepted -> ``*.tif.json`` via AcqImage.save()
-  2 - ROIs
-  3 - Velocity analysis (no Radon re-run)
-  4 - Event analysis (deferred until taxonomy map is agreed)
-  Final - Emit a top-level ``_rel_path`` CSV under ``_v2``
+  2 - ROIs (``TRANSFER_ROI_ID`` only; drops other v1 ROIs)
+  3 - Velocity analysis for ``TRANSFER_ROI_ID`` only (no Radon re-run)
+  4 - Event analysis for ``TRANSFER_ROI_ID`` only
+  Final - Emit a top-level ``_rel_path`` CSV under ``DST_V2``
 
 Run from the acqstore repo root::
 
@@ -37,12 +38,15 @@ SRC_V1 = Path(
     "/Users/cudmore/data/declan-manuscript-2026/data/stall-analysis/declan-stall-v1"
 )
 DST_V2 = Path(
-    "/Users/cudmore/data/declan-manuscript-2026/data/stall-analysis/declan-stall-v2"
+    "/Users/cudmore/data/declan-manuscript-2026/data/stall-analysis/declan-stall-v3"
 )
 MANIFEST_CSV = SRC_V1 / "declan-random-v1.csv"
 
 # True: convert only rows in MANIFEST_CSV. False: all ``*.tif`` under SRC_V1.
-USE_MANIFEST_ONLY = True
+USE_MANIFEST_ONLY = False
+
+# Only transfer this v1 ROI into the destination (drops ROI 2 geometry/velocity).
+TRANSFER_ROI_ID = 1
 
 RUN_PASS0_MIRROR_RAW = True
 RUN_PASS1_SIDECAR_SHELL = True
@@ -424,8 +428,8 @@ def pass2_rois(rel_tif_paths: list[str]) -> dict[str, int]:
     """Map v1 ROI dialects into current RectROI objects and save sidecars.
 
     Loads v1 ROI JSON directly, maps explicitly, then creates ROIs through
-    ``AcqImage.rois.create_rect_roi`` and ``save()``. Creates ROIs in ascending
-    ``roi_id`` order so allocated IDs match v1 IDs for this dataset.
+    ``AcqImage.rois.create_rect_roi`` and ``save()``. Keeps only
+    ``TRANSFER_ROI_ID``. Creates that ROI so its allocated ID matches the v1 ID.
 
     Args:
         rel_tif_paths: Relative tif paths under the dataset root.
@@ -445,8 +449,18 @@ def pass2_rois(rel_tif_paths: list[str]) -> dict[str, int]:
                     f"Missing dst tif (run Pass 0 first): {dst_tif}"
                 )
 
-            mapped = [_map_v1_roi_to_rect(item) for item in _load_v1_rois_raw(rel)]
+            mapped = [
+                item
+                for item in (
+                    _map_v1_roi_to_rect(raw) for raw in _load_v1_rois_raw(rel)
+                )
+                if int(item["roi_id"]) == int(TRANSFER_ROI_ID)
+            ]
             mapped.sort(key=lambda item: int(item["roi_id"]))
+            if not mapped:
+                raise ValueError(
+                    f"No v1 ROI with roi_id={TRANSFER_ROI_ID} to transfer: {rel}"
+                )
 
             acq_image = AcqImage(
                 str(dst_tif),
@@ -669,8 +683,8 @@ def pass3_velocity(rel_tif_paths: list[str]) -> dict[str, int]:
     """Import v1 flow-analysis velocity into current radon_velocity and save.
 
     Loads flow-analysis JSON/CSV from ``_v1`` only (ignores ``{date}-analysis/``),
-    maps into ``radon_velocity`` analyses on the ``_v2`` AcqImage, and saves via
-    current APIs. Does not re-run Radon.
+    maps into ``radon_velocity`` analyses on the destination AcqImage for
+    ``TRANSFER_ROI_ID`` only, and saves via current APIs. Does not re-run Radon.
 
     Args:
         rel_tif_paths: Relative tif paths under the dataset root.
@@ -684,6 +698,7 @@ def pass3_velocity(rel_tif_paths: list[str]) -> dict[str, int]:
     )
 
     counts = {"saved": 0, "analysis_total": 0, "errors": 0}
+    transfer_roi_id = int(TRANSFER_ROI_ID)
     for rel in rel_tif_paths:
         dst_tif = DST_V2 / rel
         try:
@@ -693,17 +708,27 @@ def pass3_velocity(rel_tif_paths: list[str]) -> dict[str, int]:
                 )
 
             meta_by_roi = _load_v1_flow_analysis_metadata(rel)
-            tables = _map_v1_flow_csv_to_radon_tables(rel)
+            tables = {
+                key: table
+                for key, table in _map_v1_flow_csv_to_radon_tables(rel).items()
+                if int(key[1]) == transfer_roi_id
+            }
             if not tables:
-                raise ValueError(f"No velocity rows in flow-analysis CSV for {rel}")
+                raise ValueError(
+                    f"No velocity rows for roi_id={transfer_roi_id} "
+                    f"in flow-analysis CSV for {rel}"
+                )
 
             acq_image = AcqImage(
                 str(dst_tif),
                 load_images=False,
                 load_analysis_csv=False,
             )
-            if acq_image.rois.num_rois < 1:
-                raise ValueError(f"No ROIs on dst file (run Pass 2 first): {rel}")
+            if acq_image.rois.get(transfer_roi_id) is None:
+                raise ValueError(
+                    f"No dst ROI roi_id={transfer_roi_id} "
+                    f"(run Pass 2 first): {rel}"
+                )
 
             for existing in list(acq_image.analysis_set.as_list()):
                 acq_image.analysis_set.remove(existing.key)
@@ -852,10 +877,10 @@ def _map_v1_event_to_x_interval(raw_event: dict[str, Any]) -> tuple[float, float
 def pass4_events(rel_tif_paths: list[str]) -> dict[str, int]:
     """Import v1 velocity_events into current event analyses and save.
 
-    Requires Pass 3 ``radon_velocity`` analyses already present on ``_v2``.
-    Point events are expanded by ``POINT_EVENT_DURATION_SEC``. First-pass import
-    ignores v1 ``note``, ``machine_type``, ``user_type``, ``score_peak``, and
-    ``strength``.
+    Requires Pass 3 ``radon_velocity`` for ``TRANSFER_ROI_ID`` on the destination.
+    Imports events for ``TRANSFER_ROI_ID`` only. Point events are expanded by
+    ``POINT_EVENT_DURATION_SEC``. First-pass import ignores v1 ``note``,
+    ``machine_type``, ``user_type``, ``score_peak``, and ``strength``.
 
     Args:
         rel_tif_paths: Relative tif paths under the dataset root.
@@ -878,6 +903,7 @@ def pass4_events(rel_tif_paths: list[str]) -> dict[str, int]:
         "event_total": 0,
         "errors": 0,
     }
+    transfer_roi_id = int(TRANSFER_ROI_ID)
     for rel in rel_tif_paths:
         dst_tif = DST_V2 / rel
         try:
@@ -886,7 +912,11 @@ def pass4_events(rel_tif_paths: list[str]) -> dict[str, int]:
                     f"Missing dst tif (run Pass 0 first): {dst_tif}"
                 )
 
-            events_by_roi = _load_v1_velocity_events(rel)
+            events_by_roi = {
+                roi_id: raw_events
+                for roi_id, raw_events in _load_v1_velocity_events(rel).items()
+                if int(roi_id) == transfer_roi_id
+            }
             acq_image = AcqImage(
                 str(dst_tif),
                 load_images=False,
@@ -901,7 +931,10 @@ def pass4_events(rel_tif_paths: list[str]) -> dict[str, int]:
             if not events_by_roi:
                 acq_image.save()
                 counts["saved"] += 1
-                print(f"saved events: {Path(rel).name} (no v1 velocity_events)")
+                print(
+                    f"saved events: {Path(rel).name} "
+                    f"(no v1 velocity_events for roi_id={transfer_roi_id})"
+                )
                 continue
 
             file_event_count = 0
@@ -975,6 +1008,7 @@ def main() -> None:
     print(f"SRC_V1={SRC_V1}")
     print(f"DST_V2={DST_V2}")
     print(f"USE_MANIFEST_ONLY={USE_MANIFEST_ONLY}")
+    print(f"TRANSFER_ROI_ID={TRANSFER_ROI_ID}")
     print(f"files selected: {len(rel_tif_paths)}")
 
     if RUN_PASS0_MIRROR_RAW:

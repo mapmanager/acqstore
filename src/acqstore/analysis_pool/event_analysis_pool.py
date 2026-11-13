@@ -42,6 +42,7 @@ class EventAnalysisPool:
     """
 
     experiment_metadata_columns: tuple[str, ...] = (
+        "treatment",
         "age",
         "sex",
         "branch_order",
@@ -57,6 +58,7 @@ class EventAnalysisPool:
         "parent",
         "grandparent",
         "condition",
+        "treatment",
         "genotype",
         "age",
         "sex",

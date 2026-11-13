@@ -42,10 +42,21 @@ def test_velocity_pool_uses_experiment_metadata_display_names() -> None:
     """Experiment-metadata pool columns reuse FieldSchema.display_name."""
     by_name = {column.name: column for column in VelocityAnalysisPool.pool_column_schema()}
     fields = {field.name: field for field in EXPERIMENT_METADATA_SCHEMA.fields}
-    for name in ("condition", "genotype", "age", "sex", "branch_order", "direction", "depth", "note"):
+    for name in (
+        "condition",
+        "treatment",
+        "genotype",
+        "age",
+        "sex",
+        "branch_order",
+        "direction",
+        "depth",
+        "note",
+    ):
         assert by_name[name].axis_label == fields[name].display_name
         assert by_name[name].visible is fields[name].visible
     assert by_name["note"].visible is True
+    assert by_name["treatment"].axis_label == "Treatment"
 
 
 def test_velocity_pool_base_join_and_id_visibility() -> None:
@@ -73,6 +84,7 @@ def test_heart_rate_summary_column_schema_primary_visibility() -> None:
         "welch_f_hz",
         "welch_snr",
         "agreement_abs_delta_bpm",
+        "agreement_agree_ok",
     ):
         assert by_name[name].visible is True
         assert by_name[name].axis_label
@@ -83,6 +95,8 @@ def test_heart_rate_summary_column_schema_primary_visibility() -> None:
     assert velocity["hr_lomb_bpm"].visible is True
     assert velocity["hr_lomb_bpm"].axis_label == "HR Lomb (bpm)"
     assert velocity["hr_lomb_bpm"].category == "HR"
+    assert velocity["hr_agreement_agree_ok"].visible is True
+    assert velocity["hr_agreement_agree_ok"].axis_label == "HR Lomb/Welch agree"
     assert velocity["hr_segments_median_bpm"].visible is False
     assert velocity["hr_analysis_date"].visible is False
     assert velocity["velocity_mean"].category == "Velocity"

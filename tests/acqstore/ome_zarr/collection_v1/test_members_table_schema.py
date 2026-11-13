@@ -29,6 +29,7 @@ def test_members_table_document_lists_static_discovery_columns() -> None:
         'num_channels',
         'date',
         'time',
+        'treatment',
         'num_rois',
         'analyses',
     ]
@@ -38,6 +39,7 @@ def test_members_table_document_lists_static_discovery_columns() -> None:
         'Channels',
         'Date',
         'Time',
+        'Treatment',
         'ROIs',
         'Analyses',
     ]
@@ -52,7 +54,7 @@ def test_export_writes_members_table_and_summary_date_time(
     make_acq_image: Callable[..., AcqImage],
     make_acq_image_list: Callable[..., AcqImageList],
 ) -> None:
-    """Export denormalizes acquisition date/time into member.summary."""
+    """Export denormalizes acquisition date/time/treatment into member.summary."""
     image = make_acq_image()
     header_section = image.get_metadata_section('acq_image_header')
     header_section._header = replace(
@@ -60,6 +62,7 @@ def test_export_writes_members_table_and_summary_date_time(
         date='20251015',
         time='12:23:57',
     )
+    image.apply_metadata_patch('experiment_metadata', {'treatment': 'vehicle'})
     destination = tmp_path / 'members-table.ome.zarr'
 
     AcqStoreOmeZarrCollectionExporter(destination).export(make_acq_image_list(image))
@@ -69,6 +72,7 @@ def test_export_writes_members_table_and_summary_date_time(
     summary = manifest['members'][0]['summary']
     assert summary['date'] == '20251015'
     assert summary['time'] == '12:23:57'
+    assert summary['treatment'] == 'vehicle'
     assert summary['analyses'] == ', '.join(summary['analysis_types'])
     assert 'acquired' not in summary
     assert summary['dimensions'] == 'Y:32 X:24'
@@ -81,6 +85,7 @@ def test_export_writes_members_table_and_summary_date_time(
     )
     assert acqimage['image_metadata']['date'] == '20251015'
     assert acqimage['image_metadata']['time'] == '12:23:57'
+    assert acqimage['experiment_metadata']['treatment'] == 'vehicle'
     validate_collection(destination, get_schema_path())
 
 
@@ -100,6 +105,7 @@ def test_export_writes_empty_summary_date_time_when_absent(
     ][0]['summary']
     assert summary['date'] == ''
     assert summary['time'] == ''
+    assert summary['treatment'] == ''
     assert 'acquired' not in summary
     assert summary['dimensions'] == 'Y:32 X:24'
     validate_collection(destination, get_schema_path())

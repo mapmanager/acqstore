@@ -248,7 +248,13 @@ class HeartRateAnalysis(BaseAnalysis):
             visible=True,
         ),
         AnalysisTableColumn(name="agreement_delta_hz", category="HR", visible=False),
-        AnalysisTableColumn(name="agreement_agree_ok", category="HR", visible=False),
+        AnalysisTableColumn(
+            name="agreement_agree_ok",
+            description="True when Lomb and Welch bpm estimates agree within agree_tol_bpm.",
+            axis_label="HR Lomb/Welch agree",
+            category="HR",
+            visible=True,
+        ),
         AnalysisTableColumn(name="segments_n_windows", category="HR", visible=False),
         AnalysisTableColumn(name="segments_n_valid_windows", category="HR", visible=False),
         AnalysisTableColumn(

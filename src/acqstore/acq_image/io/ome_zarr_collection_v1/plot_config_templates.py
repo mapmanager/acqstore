@@ -16,7 +16,8 @@ NICEPOOL_TEMPLATES: dict[str, list[dict[str, Any]]] = {
                     {
                         'plotType': 'swarm',
                         'yColumn': 'velocity_mean',
-                        'groupColumn': 'grandparent',
+                        # 'groupColumn': 'grandparent',
+                        'groupColumn': 'treatment',
                         'useAbsoluteValue': True,
                         'preFilters': {
                             'accept': True,
@@ -26,17 +27,21 @@ NICEPOOL_TEMPLATES: dict[str, list[dict[str, Any]]] = {
                 ],
             },
         },
-    ],
-    'sum_intensity': [
         {
-            'name': 'Diameter Default',
+            'name': 'Heart Rate Analysis',
             'state': {
                 'layout': '1x1',
                 'plots': [
                     {
                         'plotType': 'scatter',
-                        'xColumn': 'onset_time_sec',
-                        'yColumn': 'peak_value',
+                        'xColumn': 'hr_lomb_bpm',
+                        'yColumn': 'velocity_mean',
+                        'colorColumn': 'hr_agreement_agree_ok',
+                        'useAbsoluteValue': True,
+                        'preFilters': {
+                            'accept': True,
+                            'roi_id': 1,
+                        },
                     },
                 ],
             },
@@ -52,6 +57,21 @@ NICEPOOL_TEMPLATES: dict[str, list[dict[str, Any]]] = {
                         'plotType': 'swarm',
                         'yColumn': 'duration',
                         'groupColumn': 'grandparent',
+                    },
+                ],
+            },
+        },
+    ],
+    'sum_intensity': [
+        {
+            'name': 'Diameter Default',
+            'state': {
+                'layout': '1x1',
+                'plots': [
+                    {
+                        'plotType': 'scatter',
+                        'xColumn': 'onset_time_sec',
+                        'yColumn': 'peak_value',
                     },
                 ],
             },
