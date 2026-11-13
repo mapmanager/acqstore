@@ -329,7 +329,12 @@ def test_exports_collection_event_table_with_no_events_and_event_rows(
     assert preset[0]['name'] == 'Event Default'
     assert preset[0]['state']['plots'][0]['yColumn'] == 'duration'
     assert preset[0]['state']['plots'][0]['groupColumn'] == 'treatment'
-    assert preset[0]['state']['plots'][0]['preFilters'] == {'event_type': 'user'}
+    assert preset[0]['state']['plots'][0]['preFilters'] == {
+        'accept': True,
+        'roi_id': 1,
+        'event_type': 'user',
+    }
+    assert 'channel' not in preset[0]['state']['plots'][0]['preFilters']
     assert 'dataLevel' not in preset[0]['state']['plots'][0]
     dataset_link = event_resources[0]['nicepool_dataset']
     assert dataset_link == {
@@ -338,7 +343,7 @@ def test_exports_collection_event_table_with_no_events_and_event_rows(
     }
     dataset = json.loads((destination / dataset_link['path']).read_text())
     assert dataset == {
-        'preFilterColumns': ['event_type'],
+        'preFilterColumns': ['accept', 'channel', 'roi_id', 'event_type'],
         'aggregation': {'groupByColumn': 'treatment', 'preserveColumns': []},
     }
     event_table = pd.read_csv(destination / event_resources[0]['path'])

@@ -78,11 +78,11 @@ def test_nicepool_templates_validate_csv_references(plotted_collection, table_id
     manifest = _read(path)
     # Isolate each preset using an explicit CSV with its required fields.
     preset_header = (
-        'velocity_mean,treatment,accept,roi_id,hr_lomb_bpm,hr_agreement_agree_ok,'
+        'velocity_mean,treatment,accept,channel,roi_id,hr_lomb_bpm,hr_agreement_agree_ok,'
         'grandparent,onset_time_sec,peak_value,duration,event_type'
     )
     (root / 'tables/preset.csv').write_text(
-        f'{preset_header}\n2,14d Saline,True,1,300,True,parent,0,1,3,user\n'
+        f'{preset_header}\n2,14d Saline,True,0,1,300,True,parent,0,1,3,user\n'
     )
     (root / 'tables/preset.columns.json').write_text(
         json.dumps(
@@ -252,8 +252,8 @@ def test_rejects_invalid_nicepool_dataset_companion(plotted_collection, failure)
     root, _ = plotted_collection
     path = root / 'acqstore/collection.json'
     manifest = _read(path)
-    header = 'event_type,treatment,duration'
-    (root / 'tables/event-dataset.csv').write_text(f'{header}\nuser,saline,1\n')
+    header = 'accept,channel,roi_id,event_type,treatment,duration'
+    (root / 'tables/event-dataset.csv').write_text(f'{header}\nTrue,0,1,user,saline,1\n')
     (root / 'tables/event-dataset.columns.json').write_text(
         json.dumps(
             [

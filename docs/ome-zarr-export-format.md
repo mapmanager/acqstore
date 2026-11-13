@@ -195,7 +195,7 @@ is the default. The exporter writes `tables/{id}.nicepool.json` for eligible
 velocity, sum-intensity, and event tables. Defaults are Velocity Default
 (`velocity_mean` grouped by `treatment`, swarm), Diameter Default
 (`onset_time_sec` versus `peak_value`, scatter), and Event Default (`duration`
-grouped by `treatment`, swarm, with `event_type` prefilter `user`).
+grouped by `treatment`, swarm, with `preFilters` accept / `roi_id` / `event_type`).
 
 ### Optional NicePool dataset companions (compatible v1 extension)
 
@@ -204,10 +204,18 @@ same `{ media_type, path }` shape as `plot_config` / `columns`. The linked file
 is a NicePool `DatasetInput` recipe (`preFilterColumns` and/or `aggregation`),
 not a plot preset. Presets stay in `*.nicepool.json`; dataset recipes use
 `tables/{id}.nicepool.dataset.json`. Clients MUST follow declared links only and
-MUST NOT invent dataset defaults when the link is absent.
+MUST NOT invent dataset defaults when the link is absent. Unused optional
+companions are omitted from the manifest (key absent); JSON `null` is not
+equivalent to missing and is invalid.
+
+`preFilterColumns` is the NicePool Filters UI allowlist. When omitted, NicePool
+uses its built-in autos (`accept`, `channel`, `roi_id`) for columns present in
+the table. When present, the list **replaces** those autos; exporters MUST
+include every column the UI should expose. Active default filter values remain
+in `*.nicepool.json` `preFilters`, not in the dataset companion.
 
 The exporter currently writes an event-only dataset companion with
-`preFilterColumns: ["event_type"]` and
+`preFilterColumns: ["accept", "channel", "roi_id", "event_type"]` and
 `aggregation: { groupByColumn: "treatment", preserveColumns: [] }`. Velocity and
 sum-intensity tables do not advertise `nicepool_dataset`.
 

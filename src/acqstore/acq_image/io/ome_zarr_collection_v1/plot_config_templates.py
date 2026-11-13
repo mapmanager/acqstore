@@ -62,6 +62,8 @@ NICEPOOL_TEMPLATES: dict[str, list[dict[str, Any]]] = {
                         'yColumn': 'duration',
                         'groupColumn': 'treatment',
                         'preFilters': {
+                            'accept': True,
+                            'roi_id': 1,
                             'event_type': 'user',
                         },
                     },
@@ -88,9 +90,11 @@ NICEPOOL_TEMPLATES: dict[str, list[dict[str, Any]]] = {
 
 # Event-only DatasetInput recipe. ``treatment`` is the intentional editable
 # aggregation group-by default (not ``grandparent``).
+# Explicit ``preFilterColumns`` replaces NicePool autos (does not merge);
+# re-list accept/channel/roi_id when adding event_type.
 NICEPOOL_DATASET_TEMPLATES: dict[str, dict[str, Any]] = {
     'event': {
-        'preFilterColumns': ['event_type'],
+        'preFilterColumns': ['accept', 'channel', 'roi_id', 'event_type'],
         'aggregation': {
             'groupByColumn': 'treatment',
             'preserveColumns': [],
