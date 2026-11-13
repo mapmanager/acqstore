@@ -45,6 +45,9 @@
         },
         "plot_config": {
           "$ref": "#/$defs/plotConfigLink"
+        },
+        "columns": {
+          "$ref": "#/$defs/plotConfigLink"
         }
       },
       "additionalProperties": false
@@ -488,6 +491,10 @@
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         },
+        "analyses": {
+          "type": "string",
+          "description": "Display string joining analysis_types with ', '."
+        },
         "accepted": { "type": "boolean" },
         "has_reference_image": { "type": "boolean" },
         "date": {
@@ -511,7 +518,8 @@
       "properties": {
         "id": { "$ref": "#/$defs/opaqueId" },
         "media_type": { "const": "text/csv" },
-        "path": { "$ref": "#/$defs/relativePath" }
+        "path": { "$ref": "#/$defs/relativePath" },
+        "columns": { "$ref": "#/$defs/plotConfigLink" }
       },
       "additionalProperties": false
     },

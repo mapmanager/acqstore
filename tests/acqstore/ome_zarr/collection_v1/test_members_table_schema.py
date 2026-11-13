@@ -30,7 +30,7 @@ def test_members_table_document_lists_static_discovery_columns() -> None:
         'date',
         'time',
         'num_rois',
-        'analysis_types',
+        'analyses',
     ]
     assert [column['label'] for column in columns] == [
         'File',
@@ -69,6 +69,7 @@ def test_export_writes_members_table_and_summary_date_time(
     summary = manifest['members'][0]['summary']
     assert summary['date'] == '20251015'
     assert summary['time'] == '12:23:57'
+    assert summary['analyses'] == ', '.join(summary['analysis_types'])
     assert 'acquired' not in summary
     assert summary['dimensions'] == 'Y:32 X:24'
     assert summary['dimensions'] == ' '.join(

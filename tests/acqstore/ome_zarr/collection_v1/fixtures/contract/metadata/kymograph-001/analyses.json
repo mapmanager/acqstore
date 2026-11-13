@@ -18,7 +18,11 @@
         {
           "id": "table",
           "media_type": "text/csv",
-          "path": "analysis/kymograph-001/velocity.csv"
+          "path": "analysis/kymograph-001/velocity.csv",
+          "columns": {
+            "media_type": "application/json",
+            "path": "analysis/kymograph-001/velocity.columns.json"
+          }
         }
       ]
     }

@@ -41,7 +41,7 @@
         "visible": true
       },
       {
-        "name": "analysis_types",
+        "name": "analyses",
         "label": "Analyses",
         "visible": true
       }
@@ -67,6 +67,7 @@
         "num_channels": 1,
         "num_rois": 1,
         "analysis_types": ["radon_velocity"],
+        "analyses": "radon_velocity",
         "accepted": true,
         "has_reference_image": true,
         "date": "20251015",
@@ -88,6 +89,7 @@
         "num_channels": 1,
         "num_rois": 0,
         "analysis_types": [],
+        "analyses": "",
         "accepted": true,
         "has_reference_image": false,
         "date": "",
@@ -101,12 +103,20 @@
       {
         "id": "velocity-pool",
         "media_type": "text/csv",
-        "path": "tables/velocity.csv"
+        "path": "tables/velocity.csv",
+        "columns": {
+          "media_type": "application/json",
+          "path": "tables/velocity.columns.json"
+        }
       },
       {
         "id": "sum-intensity-pool",
         "media_type": "text/csv",
-        "path": "tables/sum-intensity.csv"
+        "path": "tables/sum-intensity.csv",
+        "columns": {
+          "media_type": "application/json",
+          "path": "tables/sum-intensity.columns.json"
+        }
       }
     ]
   },

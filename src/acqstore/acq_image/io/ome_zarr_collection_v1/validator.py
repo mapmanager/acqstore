@@ -260,6 +260,15 @@ def validate_collection(root: Path, schema_path: Path) -> None:
     for resource in collection_tables:
         resolve_existing(root, resource["path"], "collection CSV resource")
         validate_columns_sidecar(root, resource["path"], schema)
+        columns_link = resource.get("columns")
+        if columns_link is not None:
+            expected = columns_sidecar_relative(resource["path"])
+            if columns_link["path"] != expected:
+                raise ConformanceError(
+                    f"Collection table {resource['id']!r} columns.path "
+                    f"{columns_link['path']!r} must be {expected!r}"
+                )
+            resolve_existing(root, columns_link["path"], "collection columns companion")
         _validate_plot_config(root, resource, [resource], schema, "nicePoolConfig")
 
     for member in members:
@@ -311,6 +320,19 @@ def validate_collection(root: Path, schema_path: Path) -> None:
                 for resource in resources:
                     resolve_existing(root, resource["path"], "analysis CSV resource")
                     validate_columns_sidecar(root, resource["path"], schema)
+                    columns_link = resource.get("columns")
+                    if columns_link is not None:
+                        expected = columns_sidecar_relative(resource["path"])
+                        if columns_link["path"] != expected:
+                            raise ConformanceError(
+                                f"Analysis {analysis['id']!r} columns.path "
+                                f"{columns_link['path']!r} must be {expected!r}"
+                            )
+                        resolve_existing(
+                            root,
+                            columns_link["path"],
+                            "analysis columns companion",
+                        )
                 _validate_plot_config(root, analysis, resources, schema, "plotlyConfig")
 
         reference_link = member.get("reference_image")

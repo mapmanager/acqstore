@@ -88,10 +88,10 @@ _MEMBERS_TABLE_COLUMNS: tuple[dict[str, Any], ...] = (
         'description': 'ROI count from member.summary.num_rois.',
     },
     {
-        'name': 'analysis_types',
+        'name': 'analyses',
         'label': 'Analyses',
         'visible': True,
-        'description': 'Analysis type names from member.summary.analysis_types.',
+        'description': 'Preformatted analysis type list from member.summary.analyses.',
     },
 )
 
@@ -399,13 +399,16 @@ class AcqStoreOmeZarrImageExporter:
             'summary': self._json_value(dict(analysis.result.summary)),
         }
         if csv_path is not None:
-            document['resources'] = [
-                {
-                    'id': 'table',
-                    'media_type': 'text/csv',
-                    'path': csv_path,
-                }
-            ]
+            table_resource: dict[str, Any] = {
+                'id': 'table',
+                'media_type': 'text/csv',
+                'path': csv_path,
+                'columns': {
+                    'media_type': 'application/json',
+                    'path': columns_sidecar_relative(csv_path),
+                },
+            }
+            document['resources'] = [table_resource]
         template = PLOTLY_TEMPLATES.get(str(analysis.key.analysis_name))
         if csv_path is not None and template is not None:
             relative = Path('analysis') / self._image_id / 'plots' / f'{analysis_id}.plotly.json'
@@ -480,13 +483,16 @@ class AcqStoreOmeZarrImageExporter:
         dims = [str(dim).lower() for dim in header.dims]
         date = str(image_metadata.get('date') or '')
         time = str(image_metadata.get('time') or '')
+        analysis_types = sorted({str(item['type']) for item in analyses})
         return {
             'shape': shape,
             'dims': dims,
             'dtype': str(header.dtype),
             'num_channels': int(header.num_channels),
             'num_rois': int(acq_image.rois.num_rois),
-            'analysis_types': sorted({str(item['type']) for item in analyses}),
+            'analysis_types': analysis_types,
+            # Display-ready join for the members table (bind 1:1; no viewer join).
+            'analyses': ', '.join(analysis_types),
             'accepted': bool(acq_image.get_schema_row()['accept']),
             'has_reference_image': bool(acq_image.images.has_reference_image),
             'date': date,
@@ -747,11 +753,16 @@ class AcqStoreOmeZarrCollectionExporter:
                 staged / columns_sidecar_relative(relative),
                 pool_columns,
             )
+            columns_relative = columns_sidecar_relative(relative.as_posix())
             resources.append(
                 {
                     'id': resource_id,
                     'media_type': 'text/csv',
                     'path': relative.as_posix(),
+                    'columns': {
+                        'media_type': 'application/json',
+                        'path': columns_relative,
+                    },
                 }
             )
             template = NICEPOOL_TEMPLATES.get(resource_id)

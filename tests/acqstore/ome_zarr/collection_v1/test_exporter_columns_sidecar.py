@@ -51,7 +51,12 @@ def test_export_writes_analysis_and_pool_columns_sidecars(
     manifest = json.loads((destination / 'acqstore' / 'collection.json').read_text())
     member = manifest['members'][0]
     analyses = json.loads((destination / member['resources']['analyses']).read_text())
-    csv_path = analyses['analyses'][0]['resources'][0]['path']
+    table_resource = analyses['analyses'][0]['resources'][0]
+    csv_path = table_resource['path']
+    assert table_resource['columns'] == {
+        'media_type': 'application/json',
+        'path': columns_sidecar_relative(csv_path),
+    }
     analysis_sidecar = destination / columns_sidecar_relative(csv_path)
     assert analysis_sidecar.is_file()
     analysis_columns = json.loads(analysis_sidecar.read_text())
@@ -62,9 +67,14 @@ def test_export_writes_analysis_and_pool_columns_sidecars(
     )
 
     collection_tables = manifest['resources']['tables']
-    velocity_csv = next(
-        resource['path'] for resource in collection_tables if resource['id'] == 'velocity'
+    velocity_table = next(
+        resource for resource in collection_tables if resource['id'] == 'velocity'
     )
+    velocity_csv = velocity_table['path']
+    assert velocity_table['columns'] == {
+        'media_type': 'application/json',
+        'path': columns_sidecar_relative(velocity_csv),
+    }
     pool_sidecar = destination / columns_sidecar_relative(velocity_csv)
     assert pool_sidecar.is_file()
     pool_columns = json.loads(pool_sidecar.read_text())
