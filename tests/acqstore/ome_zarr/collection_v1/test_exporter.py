@@ -24,8 +24,15 @@ from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis impor
 )
 from acqstore.acq_image.file_loaders.base_file_loader import ReferenceImage
 from acqstore.acq_image.io.ome_zarr import read_acq_pixels_ome_zarr
+from acqstore.acq_image.io.ome_zarr_collection_v1.export_options import (
+    MANNING_COLLECTION_V1_EXPORT_OPTIONS,
+)
 from acqstore.acq_image.io.ome_zarr_collection_v1.exporter import (
     AcqStoreOmeZarrCollectionExporter,
+)
+from acqstore.acq_image.io.ome_zarr_collection_v1.validator import (
+    get_schema_path,
+    validate_collection,
 )
 
 
@@ -355,3 +362,108 @@ def test_exports_collection_event_table_with_no_events_and_event_rows(
     assert list(event_rows['event_id']) == [1]
     assert list(event_rows['event_type']) == ['rise']
     assert list(event_rows['duration']) == [1.0]
+    assert member['summary']['num_events'] == 1
+
+
+def test_manning_options_filter_events_and_members_visibility(
+    tmp_path: Path,
+    make_acq_image: Callable[..., AcqImage],
+    make_acq_image_list: Callable[..., AcqImageList],
+) -> None:
+    """Manning preset keeps user events, seeds zeros, and hides members columns."""
+    image = make_acq_image()
+    empty_roi = image.rois.create_rect_roi(name='empty events')
+    mixed_roi = image.rois.create_rect_roi(name='mixed events')
+
+    for roi in (empty_roi, mixed_roi):
+        velocity = RadonVelocityAnalysis(channel=0, roi_id=roi.roi_id)
+        velocity.result.summary = {'velocity_mean': 1.0}
+        image.analysis_set.add(velocity)
+
+    empty_events = EventAnalysis(channel=0, roi_id=empty_roi.roi_id)
+    mixed_events = EventAnalysis(channel=0, roi_id=mixed_roi.roi_id)
+    mixed_events.add_events(
+        [
+            AcqImageEvent(
+                id=1,
+                x0=1.0,
+                x1=2.0,
+                event_type=EventType.USER,
+                event_stats=EventStats(
+                    n=2, mean=5.0, min=4.0, max=6.0, std=1.0, se=0.5, cv=0.2
+                ),
+            ),
+            AcqImageEvent(
+                id=2,
+                x0=3.0,
+                x1=4.0,
+                event_type=EventType.RISE,
+                event_stats=EventStats(
+                    n=2, mean=5.0, min=4.0, max=6.0, std=1.0, se=0.5, cv=0.2
+                ),
+            ),
+        ]
+    )
+    image.analysis_set.add(empty_events)
+    image.analysis_set.add(mixed_events)
+    image.analysis_set._results_csv_loaded = True
+    destination = tmp_path / 'manning-events.ome.zarr'
+
+    AcqStoreOmeZarrCollectionExporter(
+        destination,
+        options=MANNING_COLLECTION_V1_EXPORT_OPTIONS,
+    ).export(make_acq_image_list(image))
+
+    validate_collection(destination, get_schema_path())
+    manifest = json.loads((destination / 'acqstore' / 'collection.json').read_text())
+    by_name = {
+        column['name']: column for column in manifest['members_table']['columns']
+    }
+    assert by_name['num_channels']['visible'] is False
+    assert by_name['num_rois']['visible'] is False
+    assert by_name['time']['visible'] is False
+    assert by_name['num_events']['visible'] is True
+    member = manifest['members'][0]
+    assert member['summary']['num_events'] == 1
+
+    analyses = json.loads(
+        (destination / member['resources']['analyses']).read_text()
+    )
+    event_docs = [item for item in analyses['analyses'] if item['type'] == 'event']
+    assert event_docs
+    event_csv_path = destination / event_docs[0]['resources'][0]['path']
+    per_image_event = pd.read_csv(event_csv_path)
+    assert list(per_image_event['event_type']) == ['user']
+
+    event_resources = [
+        resource
+        for resource in manifest.get('resources', {}).get('tables', [])
+        if resource['id'] == 'event'
+    ]
+    assert len(event_resources) == 1
+    preset = json.loads((destination / event_resources[0]['plot_config']['path']).read_text())
+    assert preset[0]['state']['plots'][0]['preFilters'] == {
+        'accept': True,
+        'roi_id': 1,
+    }
+    dataset = json.loads(
+        (destination / event_resources[0]['nicepool_dataset']['path']).read_text()
+    )
+    assert dataset['preFilterColumns'] == ['accept', 'channel', 'roi_id']
+    event_table = pd.read_csv(destination / event_resources[0]['path'])
+    assert set(event_table['event_row_type']) <= {'event', 'no_events'}
+    assert 'not_analyzed' not in set(event_table['event_row_type'])
+    assert 'rise_events' not in event_table.columns
+    assert 'num_events' not in event_table.columns
+    assert 'user_events' in event_table.columns
+    event_rows = event_table.loc[event_table['event_row_type'] == 'event']
+    assert list(event_rows['event_type']) == ['user']
+    no_events = event_table.loc[event_table['event_row_type'] == 'no_events']
+    assert empty_roi.roi_id in set(no_events['roi_id'])
+    assert no_events['mean_duration'].isna().all()
+    columns_sidecar = json.loads(
+        (destination / event_resources[0]['columns']['path']).read_text()
+    )
+    sidecar_names = {column['name'] for column in columns_sidecar}
+    assert 'rise_events' not in sidecar_names
+    assert 'user_events' in sidecar_names

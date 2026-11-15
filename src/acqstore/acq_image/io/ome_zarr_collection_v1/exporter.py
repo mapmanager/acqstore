@@ -8,6 +8,7 @@ OME-NGFF behavior.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shutil
@@ -21,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 
+from acqstore.acq_image.analysis.event_analysis.event_analysis import EventAnalysis
 from acqstore.acq_image.analysis.model import AnalysisTableColumn
 from acqstore.acq_image.analysis.registry import get_analysis_class, register_builtin_analyses
 from acqstore.acq_image.roi import LineROI, RectROI
@@ -28,6 +30,7 @@ from acqstore.analysis_pool.event_analysis_pool import EventAnalysisPool
 from acqstore.analysis_pool.sum_intensity_analysis_pool import SumIntensityAnalysisPool
 from acqstore.analysis_pool.velocity_analysis_pool import VelocityAnalysisPool
 
+from .export_options import CollectionV1ExportOptions
 from .plot_config_templates import (
     NICEPOOL_DATASET_TEMPLATES,
     NICEPOOL_TEMPLATES,
@@ -39,6 +42,16 @@ if TYPE_CHECKING:
     from acqstore.acq_image.acq_image import AcqImage
     from acqstore.acq_image.acq_image_list import AcqImageList
     from acqstore.acq_image.analysis.model import BaseAnalysis
+
+# Pool summary columns removed when publishing a filtered event_type set so the
+# CSV/sidecar do not advertise types that were not exported as interval rows.
+_EVENT_POOL_TYPE_COUNT_COLUMNS: tuple[str, ...] = (
+    'num_events',
+    'rise_events',
+    'fall_events',
+    'transient_events',
+    'nan_gap_events',
+)
 
 _ANALYSIS_BOOKKEEPING_COLUMNS: tuple[AnalysisTableColumn, ...] = (
     AnalysisTableColumn(name='channel', description='Zero-based channel index.'),
@@ -99,6 +112,15 @@ _MEMBERS_TABLE_COLUMNS: tuple[dict[str, Any], ...] = (
         'description': 'ROI count from member.summary.num_rois.',
     },
     {
+        'name': 'num_events',
+        'label': 'Events',
+        'visible': True,
+        'description': (
+            'Exported event-interval count from member.summary.num_events; '
+            'empty string when the member has no event analysis.'
+        ),
+    },
+    {
         'name': 'analyses',
         'label': 'Analyses',
         'visible': True,
@@ -107,14 +129,27 @@ _MEMBERS_TABLE_COLUMNS: tuple[dict[str, Any], ...] = (
 )
 
 
-def members_table_document() -> dict[str, Any]:
-    """Return the static members-table column catalog for collection.json.
+def members_table_document(
+    options: CollectionV1ExportOptions | None = None,
+) -> dict[str, Any]:
+    """Return the members-table column catalog for collection.json.
+
+    Args:
+        options: Optional export policy. When provided, listed
+            ``hide_members_columns`` names are forced to ``visible: False``.
 
     Returns:
         ``members_table`` object with ordered column descriptors. Runtime-only
         UI columns (load state, unload) are intentionally omitted.
     """
-    return {'columns': [dict(column) for column in _MEMBERS_TABLE_COLUMNS]}
+    policy = options if options is not None else CollectionV1ExportOptions()
+    columns: list[dict[str, Any]] = []
+    for column in _MEMBERS_TABLE_COLUMNS:
+        entry = dict(column)
+        if entry['name'] in policy.hide_members_columns:
+            entry['visible'] = False
+        columns.append(entry)
+    return {'columns': columns}
 
 
 def _with_trailing_collection_ids(column_names: list[str]) -> list[str]:
@@ -129,6 +164,177 @@ def _with_trailing_collection_ids(column_names: list[str]) -> list[str]:
     trailing = [name for name in _COLLECTION_TRAILING_ID_COLUMNS if name in column_names]
     front = [name for name in column_names if name not in _COLLECTION_TRAILING_ID_COLUMNS]
     return front + trailing
+
+
+def _selection_key(path: object, channel: object, roi_id: object) -> tuple[str, int, int]:
+    """Return a stable pool selection key."""
+    return (str(path), int(channel), int(roi_id))
+
+
+def _filter_event_table_rows(
+    table: pd.DataFrame,
+    event_types: frozenset[str],
+) -> pd.DataFrame:
+    """Return per-image event rows restricted to ``event_types``.
+
+    Args:
+        table: Combined per-image event result table.
+        event_types: Allowed ``event_type`` values.
+
+    Returns:
+        Filtered copy. Empty when no matching rows remain.
+    """
+    if table.empty or 'event_type' not in table.columns:
+        return table.copy()
+    mask = table['event_type'].astype(str).isin(event_types)
+    return table.loc[mask].copy()
+
+
+def _recompute_event_pool_mean_duration(dataframe: pd.DataFrame) -> pd.DataFrame:
+    """Set ``mean_duration`` from kept event-interval rows per selection.
+
+    Args:
+        dataframe: Filtered event pool table that still includes
+            ``mean_duration`` and optionally ``duration``.
+
+    Returns:
+        Same dataframe with ``mean_duration`` rewritten in place semantics
+        (returned for chaining).
+    """
+    if 'mean_duration' not in dataframe.columns:
+        return dataframe
+    if dataframe.empty:
+        return dataframe
+    row_type = EventAnalysisPool.row_type_column
+    means: dict[tuple[str, int, int], float] = {}
+    if 'duration' in dataframe.columns:
+        event_rows = dataframe.loc[dataframe[row_type] == 'event']
+        for key, group in event_rows.groupby(['path', 'channel', 'roi_id'], sort=False):
+            durations = pd.to_numeric(group['duration'], errors='coerce').dropna()
+            if len(durations) > 0:
+                means[_selection_key(*key)] = float(durations.mean())
+    updated = dataframe.copy()
+    values: list[object] = []
+    for path, channel, roi_id, event_row_type in zip(
+        updated['path'],
+        updated['channel'],
+        updated['roi_id'],
+        updated[row_type],
+        strict=True,
+    ):
+        key = _selection_key(path, channel, roi_id)
+        if str(event_row_type) == 'event' and key in means:
+            values.append(means[key])
+        elif str(event_row_type) == 'no_events':
+            values.append(pd.NA)
+        else:
+            values.append(means.get(key, pd.NA))
+    updated['mean_duration'] = values
+    return updated
+
+
+def _filter_event_pool_dataframe(
+    dataframe: pd.DataFrame,
+    event_types: frozenset[str],
+) -> pd.DataFrame:
+    """Publish user-only event intervals plus analyzed ``no_events`` seeds.
+
+    Keeps ``event`` rows whose ``event_type`` is in ``event_types`` and existing
+    ``no_events`` rows. Drops ``not_analyzed``. When an analyzed selection loses
+    all interval rows, synthesizes one ``no_events`` row from a template.
+    Drops non-exported type-count columns and recomputes ``mean_duration``.
+
+    Args:
+        dataframe: Full event pool dataframe.
+        event_types: Allowed ``event_type`` values for interval rows.
+
+    Returns:
+        Filtered pool dataframe ready for CSV + sidecar write.
+    """
+    if dataframe.empty:
+        return dataframe.copy()
+    row_type = EventAnalysisPool.row_type_column
+    analyzed_mask = dataframe[row_type].isin(['event', 'no_events'])
+    analyzed_keys = {
+        _selection_key(path, channel, roi_id)
+        for path, channel, roi_id in zip(
+            dataframe.loc[analyzed_mask, 'path'],
+            dataframe.loc[analyzed_mask, 'channel'],
+            dataframe.loc[analyzed_mask, 'roi_id'],
+            strict=True,
+        )
+    }
+    keep_events = (dataframe[row_type] == 'event') & (
+        dataframe['event_type'].astype(str).isin(event_types)
+        if 'event_type' in dataframe.columns
+        else False
+    )
+    keep_no_events = dataframe[row_type] == 'no_events'
+    filtered = dataframe.loc[keep_events | keep_no_events].copy()
+    remaining_keys = {
+        _selection_key(path, channel, roi_id)
+        for path, channel, roi_id in zip(
+            filtered['path'],
+            filtered['channel'],
+            filtered['roi_id'],
+            strict=True,
+        )
+    } if not filtered.empty else set()
+    seed_rows: list[pd.Series] = []
+    for key in sorted(analyzed_keys - remaining_keys):
+        path, channel, roi_id = key
+        mask = (
+            (dataframe['path'].astype(str) == path)
+            & (dataframe['channel'].astype(int) == channel)
+            & (dataframe['roi_id'].astype(int) == roi_id)
+        )
+        template = dataframe.loc[mask].iloc[0].copy()
+        for column in EventAnalysis.get_pool_event_columns():
+            if column in template.index:
+                template[column] = pd.NA
+        template[row_type] = 'no_events'
+        template['pool_row_id'] = EventAnalysisPool.build_pool_row_id(
+            path,
+            channel=channel,
+            roi_id=roi_id,
+            event_row_type='no_events',
+            event_id=None,
+        )
+        seed_rows.append(template)
+    if seed_rows:
+        filtered = pd.concat([filtered, pd.DataFrame(seed_rows)], ignore_index=True)
+    drop_columns = [name for name in _EVENT_POOL_TYPE_COUNT_COLUMNS if name in filtered.columns]
+    if drop_columns:
+        filtered = filtered.drop(columns=drop_columns)
+    filtered = _recompute_event_pool_mean_duration(filtered)
+    return filtered
+
+
+def _event_nicepool_preset(options: CollectionV1ExportOptions) -> list[dict[str, Any]]:
+    """Return event NicePool presets, stripping event_type when CSV is filtered."""
+    templates = copy.deepcopy(NICEPOOL_TEMPLATES['event'])
+    if options.event_types is None:
+        return templates
+    for preset in templates:
+        for plot in preset.get('state', {}).get('plots', []):
+            pre_filters = plot.get('preFilters')
+            if isinstance(pre_filters, dict):
+                pre_filters.pop('event_type', None)
+    return templates
+
+
+def _event_nicepool_dataset(options: CollectionV1ExportOptions) -> dict[str, Any]:
+    """Return event NicePool dataset recipe for the active export options."""
+    dataset = copy.deepcopy(NICEPOOL_DATASET_TEMPLATES['event'])
+    if options.event_types is None:
+        return dataset
+    columns = [
+        name
+        for name in dataset.get('preFilterColumns', [])
+        if name != 'event_type'
+    ]
+    dataset['preFilterColumns'] = columns
+    return dataset
 
 
 class AcqStoreOmeZarrImageExporter:
@@ -146,6 +352,7 @@ class AcqStoreOmeZarrImageExporter:
         *,
         image_id: str,
         zarr_format: int = 3,
+        options: CollectionV1ExportOptions | None = None,
     ) -> None:
         """Create an exporter for one v1 member.
 
@@ -153,11 +360,15 @@ class AcqStoreOmeZarrImageExporter:
             collection_root: Staging root for the complete collection.
             image_id: Newly allocated opaque v1 member identifier.
             zarr_format: Zarr format passed to public OME-Zarr writers.
+            options: Export policy for this collection write.
         """
         self._root = Path(collection_root)
         self._image_id = image_id
         self._zarr_format = zarr_format
+        self._options = options if options is not None else CollectionV1ExportOptions()
         self._roi_ids: set[int] = set()
+        # None means no event analysis on this member; int includes 0.
+        self._exported_event_count: int | None = None
 
     def export(self, acq_image: AcqImage) -> dict[str, Any]:
         """Write one primary image and its declared AcqStore resources.
@@ -347,10 +558,22 @@ class AcqStoreOmeZarrImageExporter:
         tables_by_name = acq_image.analysis_set.results_tables_by_name()
         table_paths: dict[str, str] = {}
         register_builtin_analyses()
+        has_event_analysis = any(
+            analysis.key.analysis_name == EventAnalysis.analysis_name
+            for analysis in acq_image.analysis_set.as_list()
+        )
         for analysis_name, table in tables_by_name.items():
+            export_table = table
+            if (
+                analysis_name == EventAnalysis.analysis_name
+                and self._options.event_types is not None
+            ):
+                export_table = _filter_event_table_rows(table, self._options.event_types)
+            if analysis_name == EventAnalysis.analysis_name:
+                self._exported_event_count = int(len(export_table))
             analysis_dir.mkdir(parents=True, exist_ok=True)
             csv_relative = Path('analysis') / self._image_id / f'{analysis_name}.csv'
-            table.to_csv(self._root / csv_relative, index=False)
+            export_table.to_csv(self._root / csv_relative, index=False)
             table_paths[analysis_name] = csv_relative.as_posix()
             analysis_cls = get_analysis_class(analysis_name)
             if not analysis_cls.table_column_schema:
@@ -364,6 +587,8 @@ class AcqStoreOmeZarrImageExporter:
                 self._root / columns_sidecar_relative(csv_relative),
                 column_payload,
             )
+        if has_event_analysis and self._exported_event_count is None:
+            self._exported_event_count = 0
         for analysis in acq_image.analysis_set.as_list():
             if not analysis.has_results():
                 continue
@@ -500,6 +725,11 @@ class AcqStoreOmeZarrImageExporter:
         time = str(image_metadata.get('time') or '')
         treatment = str(experiment_metadata.get('treatment') or '')
         analysis_types = sorted({str(item['type']) for item in analyses})
+        num_events: int | str
+        if self._exported_event_count is None:
+            num_events = ''
+        else:
+            num_events = int(self._exported_event_count)
         return {
             'shape': shape,
             'dims': dims,
@@ -514,6 +744,8 @@ class AcqStoreOmeZarrImageExporter:
             'date': date,
             'time': time,
             'treatment': treatment,
+            # Exported event-interval count ('' when no event analysis).
+            'num_events': num_events,
             # Display-ready dimensions so viewers need not zip dims+shape.
             'dimensions': ' '.join(
                 f'{dim.upper()}:{size}' for dim, size in zip(dims, shape, strict=True)
@@ -583,6 +815,8 @@ class AcqStoreOmeZarrCollectionExporter:
         name: Optional human-readable collection name.
         overwrite: Whether an existing destination may be replaced.
         zarr_format: Zarr format passed unchanged to image writers.
+        options: Export presentation/content policy. Defaults preserve full
+            event export and all members-table column visibility.
     """
 
     def __init__(
@@ -592,6 +826,7 @@ class AcqStoreOmeZarrCollectionExporter:
         name: str | None = None,
         overwrite: bool = False,
         zarr_format: int = 3,
+        options: CollectionV1ExportOptions | None = None,
     ) -> None:
         """Configure one collection export operation.
 
@@ -600,6 +835,7 @@ class AcqStoreOmeZarrCollectionExporter:
             name: Optional human-readable collection name.
             overwrite: Whether an existing destination may be replaced.
             zarr_format: Zarr format passed unchanged to image writers.
+            options: Export presentation/content policy.
 
         Raises:
             ValueError: If the destination is remote, has the wrong suffix, or
@@ -616,6 +852,7 @@ class AcqStoreOmeZarrCollectionExporter:
         self._name = name
         self._overwrite = overwrite
         self._zarr_format = zarr_format
+        self._options = options if options is not None else CollectionV1ExportOptions()
 
     def export(
         self,
@@ -701,6 +938,7 @@ class AcqStoreOmeZarrCollectionExporter:
                 staged,
                 image_id=image_id,
                 zarr_format=self._zarr_format,
+                options=self._options,
             )
             results.append(image_exporter.export(acq_image))
             for source_roi_id in image_exporter._roi_ids:
@@ -729,7 +967,7 @@ class AcqStoreOmeZarrCollectionExporter:
             'name': self._name or self._default_name(acq_image_list),
             'created': datetime.now(UTC).replace(microsecond=0).isoformat().replace('+00:00', 'Z'),
             'producer': {'name': 'acqstore'},
-            'members_table': members_table_document(),
+            'members_table': members_table_document(self._options),
             'members': results,
         }
         if table_resources:
@@ -762,6 +1000,8 @@ class AcqStoreOmeZarrCollectionExporter:
         sum_intensity = sum_pool.get_dataframe()
         event_pool = acq_image_list.event_analysis_pool
         event = event_pool.get_dataframe()
+        if self._options.event_types is not None:
+            event = _filter_event_pool_dataframe(event, self._options.event_types)
         pools = (
             (
                 'velocity',
@@ -794,13 +1034,22 @@ class AcqStoreOmeZarrCollectionExporter:
             if schema_factory is None:
                 raise ValueError(f'No pool column schema registered for {resource_id!r}')
             pool_columns = list(schema_factory())
+            if (
+                resource_id == 'event'
+                and self._options.event_types is not None
+            ):
+                drop_names = set(_EVENT_POOL_TYPE_COUNT_COLUMNS)
+                pool_columns = [
+                    column for column in pool_columns if column['name'] not in drop_names
+                ]
             pool_columns.append(_COLLECTION_IMAGE_ID_COLUMN.model_dump(mode='json'))
             by_name = {column['name']: column for column in pool_columns}
+            # CSV may already omit dropped columns; sidecar must match CSV.
+            csv_names = list(dataframe.columns)
             pool_columns = [
                 by_name[name]
-                for name in _with_trailing_collection_ids(
-                    [column['name'] for column in pool_columns]
-                )
+                for name in _with_trailing_collection_ids(csv_names)
+                if name in by_name
             ]
             AcqStoreOmeZarrImageExporter._write_json(
                 staged / columns_sidecar_relative(relative),
@@ -818,7 +1067,12 @@ class AcqStoreOmeZarrCollectionExporter:
                     },
                 }
             )
-            template = NICEPOOL_TEMPLATES.get(resource_id)
+            if resource_id == 'event':
+                template = _event_nicepool_preset(self._options)
+                dataset_template = _event_nicepool_dataset(self._options)
+            else:
+                template = NICEPOOL_TEMPLATES.get(resource_id)
+                dataset_template = NICEPOOL_DATASET_TEMPLATES.get(resource_id)
             if template is not None:
                 plot_relative = Path('tables') / f'{resource_id}.nicepool.json'
                 AcqStoreOmeZarrImageExporter._write_json(staged / plot_relative, template)
@@ -826,7 +1080,6 @@ class AcqStoreOmeZarrCollectionExporter:
                     'media_type': 'application/json',
                     'path': plot_relative.as_posix(),
                 }
-            dataset_template = NICEPOOL_DATASET_TEMPLATES.get(resource_id)
             if dataset_template is not None:
                 dataset_relative = Path('tables') / f'{resource_id}.nicepool.dataset.json'
                 AcqStoreOmeZarrImageExporter._write_json(

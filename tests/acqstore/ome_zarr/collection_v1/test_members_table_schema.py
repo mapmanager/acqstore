@@ -9,6 +9,9 @@ from pathlib import Path
 
 from acqstore.acq_image.acq_image import AcqImage
 from acqstore.acq_image.acq_image_list import AcqImageList
+from acqstore.acq_image.io.ome_zarr_collection_v1.export_options import (
+    CollectionV1ExportOptions,
+)
 from acqstore.acq_image.io.ome_zarr_collection_v1.exporter import (
     AcqStoreOmeZarrCollectionExporter,
     members_table_document,
@@ -31,6 +34,7 @@ def test_members_table_document_lists_static_discovery_columns() -> None:
         'time',
         'treatment',
         'num_rois',
+        'num_events',
         'analyses',
     ]
     assert [column['label'] for column in columns] == [
@@ -41,12 +45,28 @@ def test_members_table_document_lists_static_discovery_columns() -> None:
         'Time',
         'Treatment',
         'ROIs',
+        'Events',
         'Analyses',
     ]
     assert all(column['visible'] is True for column in columns)
     # Runtime-only UI columns stay out of the export contract.
     assert 'pixels' not in {column['name'] for column in columns}
     assert 'unload' not in {column['name'] for column in columns}
+
+
+def test_members_table_document_hides_requested_columns() -> None:
+    """Export options force visibility off without removing catalog entries."""
+    catalog = members_table_document(
+        CollectionV1ExportOptions(
+            hide_members_columns=frozenset({'num_channels', 'num_rois', 'time'})
+        )
+    )
+    by_name = {column['name']: column for column in catalog['columns']}
+    assert by_name['num_channels']['visible'] is False
+    assert by_name['num_rois']['visible'] is False
+    assert by_name['time']['visible'] is False
+    assert by_name['date']['visible'] is True
+    assert by_name['num_events']['visible'] is True
 
 
 def test_export_writes_members_table_and_summary_date_time(
@@ -73,6 +93,7 @@ def test_export_writes_members_table_and_summary_date_time(
     assert summary['date'] == '20251015'
     assert summary['time'] == '12:23:57'
     assert summary['treatment'] == 'vehicle'
+    assert summary['num_events'] == ''
     assert summary['analyses'] == ', '.join(summary['analysis_types'])
     assert 'acquired' not in summary
     assert summary['dimensions'] == 'Y:32 X:24'

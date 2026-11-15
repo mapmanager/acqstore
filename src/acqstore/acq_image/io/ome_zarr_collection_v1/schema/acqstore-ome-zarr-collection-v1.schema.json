@@ -550,6 +550,13 @@
           "type": "string",
           "description": "Treatment from experiment_metadata; empty when unknown."
         },
+        "num_events": {
+          "description": "Exported event-interval count for the members table. Integer including 0 when event analysis exists; empty string when the member has no event analysis.",
+          "oneOf": [
+            { "type": "integer", "minimum": 0 },
+            { "const": "" }
+          ]
+        },
         "dimensions": {
           "type": "string",
           "description": "Display string such as Y:30000 X:21."
