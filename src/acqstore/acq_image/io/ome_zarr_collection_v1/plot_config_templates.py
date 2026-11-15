@@ -109,7 +109,8 @@ PLOTLY_TEMPLATES: dict[str, list[dict[str, Any]]] = {
             'title': 'Velocity over time',
             'source': {'analysisName': 'radon_velocity', 'resource': 'table'},
             'data': {'xColumn': 'time_s', 'yColumn': 'velocity'},
-            'presentation': {'xLinkGroup': 'time', 'xLabel': 'Time (s)', 'yLabel': 'Velocity', 'seriesName': 'Velocity', 'mode': 'lines'},
+            # Bare label: CloudScope-Web / signal-viewer appends unit as `Time (s)`.
+            'presentation': {'xLinkGroup': 'time', 'xLabel': 'Time', 'yLabel': 'Velocity', 'seriesName': 'Velocity', 'mode': 'lines'},
         }
     ],
     'sum_intensity': [
@@ -120,7 +121,7 @@ PLOTLY_TEMPLATES: dict[str, list[dict[str, Any]]] = {
             'data': {'xColumn': 'time_sec', 'yColumn': 'df_f_signal'},
             'presentation': {
                 'xLinkGroup': 'time',
-                'xLabel': 'Time (s)',
+                'xLabel': 'Time',
                 'yLabel': 'ΔF/F',
                 'seriesName': 'Sum intensity ΔF/F',
                 'mode': 'lines',
@@ -143,7 +144,7 @@ PLOTLY_TEMPLATES: dict[str, list[dict[str, Any]]] = {
             'data': {'xColumn': 'time_s', 'yColumn': 'diameter_um_filt'},
             'presentation': {
                 'xLinkGroup': 'time',
-                'xLabel': 'Time (s)',
+                'xLabel': 'Time',
                 'yLabel': 'Diameter (um)',
                 'seriesName': 'Diameter',
                 'mode': 'lines',

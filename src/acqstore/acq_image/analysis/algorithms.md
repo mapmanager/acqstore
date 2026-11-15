@@ -389,8 +389,9 @@ Table columns, fixed by `RADON_VELOCITY_COLUMNS`:
 `spread_matrix_fine` has shape `(n_windows, 17)` and dtype `float32`. The
 wrapper does not store it on `AnalysisResult`.
 
-Plot data: `x = time_s`, `y = velocity`, labels `"Time (s)"` and
-`"Velocity"`. The y label does not carry physical units.
+Plot data: `x = time_s`, `y = velocity`. Collection v1 plot configs use bare
+axis labels (`xLabel: "Time"`, `yLabel: "Velocity"`); viewers append the time
+unit. The y label does not carry physical units.
 
 ### Engineering choices
 
