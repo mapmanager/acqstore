@@ -119,7 +119,12 @@ def test_exports_roi_analysis_and_csv_resource(
     assert {resource['id'] for resource in collection_tables} == {'velocity'}
     assert all((destination / resource['path']).is_file() for resource in collection_tables)
     preset = json.loads((destination / collection_tables[0]['plot_config']['path']).read_text())
-    assert preset[0]['name'] == 'Velocity Default'
+    assert preset[0]['name'] == 'Velocity Figure'
+    assert preset[0]['state']['layout'] == '1x2'
+    assert [plot['yColumn'] for plot in preset[0]['state']['plots']] == [
+        'velocity_mean',
+        'event_user_events',
+    ]
     assert 'nicepool_dataset' not in collection_tables[0]
     velocity = pd.read_csv(destination / collection_tables[0]['path'])
     assert set(velocity['acq_image_id']) == {member['id']}
@@ -341,18 +346,11 @@ def test_exports_collection_event_table_with_no_events_and_event_rows(
         'roi_id': 1,
         'event_type': 'user',
     }
+    assert preset[0]['state']['plots'][0]['showPlotlyToolbar'] is False
     assert 'channel' not in preset[0]['state']['plots'][0]['preFilters']
     assert 'dataLevel' not in preset[0]['state']['plots'][0]
-    dataset_link = event_resources[0]['nicepool_dataset']
-    assert dataset_link == {
-        'media_type': 'application/json',
-        'path': 'tables/event.nicepool.dataset.json',
-    }
-    dataset = json.loads((destination / dataset_link['path']).read_text())
-    assert dataset == {
-        'preFilterColumns': ['accept', 'channel', 'roi_id', 'event_type'],
-        'aggregation': {'groupByColumn': 'treatment', 'preserveColumns': []},
-    }
+    assert 'nicepool_dataset' not in event_resources[0]
+    assert not (destination / 'tables' / 'event.nicepool.dataset.json').exists()
     event_table = pd.read_csv(destination / event_resources[0]['path'])
     analyzed = event_table.loc[event_table['event_row_type'] != 'not_analyzed']
     assert set(analyzed['event_row_type']) == {'no_events', 'event'}
@@ -446,10 +444,8 @@ def test_manning_options_filter_events_and_members_visibility(
         'accept': True,
         'roi_id': 1,
     }
-    dataset = json.loads(
-        (destination / event_resources[0]['nicepool_dataset']['path']).read_text()
-    )
-    assert dataset['preFilterColumns'] == ['accept', 'channel', 'roi_id']
+    assert 'nicepool_dataset' not in event_resources[0]
+    assert not (destination / 'tables' / 'event.nicepool.dataset.json').exists()
     event_table = pd.read_csv(destination / event_resources[0]['path'])
     assert set(event_table['event_row_type']) <= {'event', 'no_events'}
     assert 'not_analyzed' not in set(event_table['event_row_type'])

@@ -32,7 +32,6 @@ from acqstore.analysis_pool.velocity_analysis_pool import VelocityAnalysisPool
 
 from .export_options import CollectionV1ExportOptions
 from .plot_config_templates import (
-    NICEPOOL_DATASET_TEMPLATES,
     NICEPOOL_TEMPLATES,
     PLOTLY_TEMPLATES,
 )
@@ -321,20 +320,6 @@ def _event_nicepool_preset(options: CollectionV1ExportOptions) -> list[dict[str,
             if isinstance(pre_filters, dict):
                 pre_filters.pop('event_type', None)
     return templates
-
-
-def _event_nicepool_dataset(options: CollectionV1ExportOptions) -> dict[str, Any]:
-    """Return event NicePool dataset recipe for the active export options."""
-    dataset = copy.deepcopy(NICEPOOL_DATASET_TEMPLATES['event'])
-    if options.event_types is None:
-        return dataset
-    columns = [
-        name
-        for name in dataset.get('preFilterColumns', [])
-        if name != 'event_type'
-    ]
-    dataset['preFilterColumns'] = columns
-    return dataset
 
 
 class AcqStoreOmeZarrImageExporter:
@@ -1069,26 +1054,14 @@ class AcqStoreOmeZarrCollectionExporter:
             )
             if resource_id == 'event':
                 template = _event_nicepool_preset(self._options)
-                dataset_template = _event_nicepool_dataset(self._options)
             else:
                 template = NICEPOOL_TEMPLATES.get(resource_id)
-                dataset_template = NICEPOOL_DATASET_TEMPLATES.get(resource_id)
             if template is not None:
                 plot_relative = Path('tables') / f'{resource_id}.nicepool.json'
                 AcqStoreOmeZarrImageExporter._write_json(staged / plot_relative, template)
                 resources[-1]['plot_config'] = {
                     'media_type': 'application/json',
                     'path': plot_relative.as_posix(),
-                }
-            if dataset_template is not None:
-                dataset_relative = Path('tables') / f'{resource_id}.nicepool.dataset.json'
-                AcqStoreOmeZarrImageExporter._write_json(
-                    staged / dataset_relative,
-                    dataset_template,
-                )
-                resources[-1]['nicepool_dataset'] = {
-                    'media_type': 'application/json',
-                    'path': dataset_relative.as_posix(),
                 }
         return resources
 

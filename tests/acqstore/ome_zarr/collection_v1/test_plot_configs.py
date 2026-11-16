@@ -13,7 +13,6 @@ from acqstore.acq_image.analysis.sum_intensity_analysis.sum_intensity_analysis i
 from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import RadonVelocityAnalysis
 from acqstore.acq_image.io.ome_zarr_collection_v1.exporter import AcqStoreOmeZarrCollectionExporter
 from acqstore.acq_image.io.ome_zarr_collection_v1.plot_config_templates import (
-    NICEPOOL_DATASET_TEMPLATES,
     NICEPOOL_TEMPLATES,
 )
 from acqstore.acq_image.io.ome_zarr_collection_v1.validator import ConformanceError, get_schema_path, validate_collection
@@ -79,10 +78,10 @@ def test_nicepool_templates_validate_csv_references(plotted_collection, table_id
     # Isolate each preset using an explicit CSV with its required fields.
     preset_header = (
         'velocity_mean,treatment,accept,channel,roi_id,hr_lomb_bpm,hr_agreement_agree_ok,'
-        'grandparent,onset_time_sec,peak_value,duration,event_type'
+        'grandparent,onset_time_sec,peak_value,duration,event_type,event_user_events'
     )
     (root / 'tables/preset.csv').write_text(
-        f'{preset_header}\n2,14d Saline,True,0,1,300,True,parent,0,1,3,user\n'
+        f'{preset_header}\n2,14d Saline,True,0,1,300,True,parent,0,1,3,user,1\n'
     )
     (root / 'tables/preset.columns.json').write_text(
         json.dumps(
@@ -269,8 +268,14 @@ def test_rejects_invalid_nicepool_dataset_companion(plotted_collection, failure)
             ]
         )
     )
+    # Optional companion remains schema-valid for older collections even though
+    # the producer no longer emits nicepool_dataset.
+    dataset_payload = {
+        'preFilterColumns': ['accept', 'channel', 'roi_id', 'event_type'],
+        'aggregation': {'groupByColumn': 'treatment', 'preserveColumns': []},
+    }
     dataset_path = root / 'tables/event.nicepool.dataset.json'
-    dataset_path.write_text(json.dumps(NICEPOOL_DATASET_TEMPLATES['event']))
+    dataset_path.write_text(json.dumps(dataset_payload))
     manifest['resources']['tables'] = [
         {
             'id': 'event',
