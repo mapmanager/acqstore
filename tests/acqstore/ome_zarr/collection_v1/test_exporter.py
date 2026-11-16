@@ -54,11 +54,27 @@ def test_exports_real_independent_ome_zarr_image(
     assert uuid.UUID(manifest['id']).version == 4
     assert len(manifest['members']) == 1
     member = manifest['members'][0]
-    assert uuid.UUID(member['id']).version == 4
-    assert member['id'] != image.file_id
+    assert member['id'] == collection.export_member_id(image)
+    assert member['id'] == 'image_tif'
     assert member['ome_zarr'] == f'images/{member["id"]}'
+    assert (destination / member['ome_zarr']).is_dir()
     loaded = read_acq_pixels_ome_zarr(destination / member['ome_zarr'], lazy=False)
     assert loaded.shape == image.pixels.shape
+
+
+def test_rejects_duplicate_export_member_ids(
+    tmp_path: Path,
+    make_acq_image: Callable[..., AcqImage],
+    make_acq_image_list: Callable[..., AcqImageList],
+) -> None:
+    """Fail fast when distinct relative paths sanitize to the same member id."""
+    first = make_acq_image('a.b.tif')
+    second = make_acq_image('a_b.tif')
+    collection = make_acq_image_list(first, second)
+    assert collection.export_member_id(first) == collection.export_member_id(second)
+
+    with pytest.raises(ValueError, match='Duplicate export member id'):
+        AcqStoreOmeZarrCollectionExporter(tmp_path / 'dup.ome.zarr').export(collection)
 
 
 def test_writes_sparse_temporal_y_axis_display(
@@ -233,7 +249,7 @@ def test_overwrite_creates_a_fresh_collection_identity(
     make_acq_image: Callable[..., AcqImage],
     make_acq_image_list: Callable[..., AcqImageList],
 ) -> None:
-    """Treat an explicit overwrite as creation of a new persistent artifact."""
+    """Treat an explicit overwrite as a new collection id; member ids stay stable."""
     collection = make_acq_image_list(make_acq_image())
     destination = tmp_path / 'overwrite.ome.zarr'
     AcqStoreOmeZarrCollectionExporter(destination).export(collection)
@@ -243,7 +259,8 @@ def test_overwrite_creates_a_fresh_collection_identity(
 
     second = json.loads((destination / 'acqstore' / 'collection.json').read_text())
     assert second['id'] != first['id']
-    assert second['members'][0]['id'] != first['members'][0]['id']
+    assert second['members'][0]['id'] == first['members'][0]['id']
+    assert second['members'][0]['id'] == collection.export_member_id(collection.get_files()[0])
 
 
 def test_rejects_fractional_reference_scan_coordinates(

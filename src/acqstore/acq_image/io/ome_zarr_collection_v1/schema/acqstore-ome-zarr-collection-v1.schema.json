@@ -438,7 +438,7 @@
     "opaqueId": {
       "type": "string",
       "minLength": 1,
-      "description": "A stable opaque identifier. Its value has no path, order, or display-name semantics."
+      "description": "A stable opaque identifier string. Producers may use UUIDs or sanitized path-derived tokens; clients must not parse path, order, or display-name semantics from the value."
     },
     "roiId": {
       "type": "integer",

@@ -425,3 +425,38 @@ def test_randomized_manifest_csv_rejects_non_master_csv(tmp_path: Path) -> None:
             master_csv_path=master_csv,
             n_per_group=1,
         )
+
+
+def test_relative_path_and_export_member_id_from_folder(tmp_path: Path) -> None:
+    nested = tmp_path / '28d Saline + Recovery' / '20251111'
+    nested.mkdir(parents=True)
+    source = nested / '20251111_C01_0001.oir'
+    source.write_text('')
+    file_list = AcqImageList(str(tmp_path), file_factory=_FakeAcqImage)
+    acq_image = file_list.get_files()[0]
+
+    assert (
+        file_list.relative_path(acq_image)
+        == '28d Saline + Recovery/20251111/20251111_C01_0001.oir'
+    )
+    assert (
+        file_list.export_member_id(acq_image)
+        == '28d_Saline_Recovery__20251111__20251111_C01_0001_oir'
+    )
+
+
+def test_export_member_id_replaces_dots_in_extensions(tmp_path: Path) -> None:
+    (tmp_path / 'sample.ome.tif').write_text('')
+    file_list = AcqImageList(str(tmp_path), file_factory=_FakeAcqImage)
+    acq_image = file_list.get_files()[0]
+    assert file_list.relative_path(acq_image) == 'sample.ome.tif'
+    assert file_list.export_member_id(acq_image) == 'sample_ome_tif'
+
+
+def test_relative_path_rejects_unknown_member(tmp_path: Path) -> None:
+    (tmp_path / 'a.tif').write_text('')
+    file_list = AcqImageList(str(tmp_path), file_factory=_FakeAcqImage)
+    outsider = _FakeAcqImage(str(tmp_path / 'missing.tif'))
+
+    with pytest.raises(ValueError, match='not in this list'):
+        file_list.relative_path(outsider)  # type: ignore[arg-type]

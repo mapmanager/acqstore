@@ -327,7 +327,7 @@ class AcqStoreOmeZarrImageExporter:
 
     Args:
         collection_root: Staging root for the complete collection.
-        image_id: Newly allocated opaque v1 member identifier.
+        image_id: Collection v1 member identifier (sanitized export member id).
         zarr_format: Zarr format passed unchanged to public OME-Zarr writers.
     """
 
@@ -343,7 +343,7 @@ class AcqStoreOmeZarrImageExporter:
 
         Args:
             collection_root: Staging root for the complete collection.
-            image_id: Newly allocated opaque v1 member identifier.
+            image_id: Collection v1 member identifier (sanitized export member id).
             zarr_format: Zarr format passed to public OME-Zarr writers.
             options: Export policy for this collection write.
         """
@@ -917,8 +917,15 @@ class AcqStoreOmeZarrCollectionExporter:
         total = len(members)
         results: list[dict[str, Any]] = []
         table_identity: dict[tuple[str, int], str] = {}
+        used_image_ids: set[str] = set()
         for index, acq_image in enumerate(members, start=1):
-            image_id = str(uuid.uuid4())
+            image_id = acq_image_list.export_member_id(acq_image)
+            if image_id in used_image_ids:
+                raise ValueError(
+                    f'Duplicate export member id {image_id!r} for '
+                    f'{acq_image_list.relative_path(acq_image)!r}'
+                )
+            used_image_ids.add(image_id)
             image_exporter = AcqStoreOmeZarrImageExporter(
                 staged,
                 image_id=image_id,

@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import csv
 import logging
+import re
 from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -38,9 +39,48 @@ from .supported_import_extensions import (
 
 logger = logging.getLogger(__name__)
 
+_MEMORY_PATH_PREFIX = 'memory://'
+_EXPORT_MEMBER_DISALLOWED = re.compile(r'[^A-Za-z0-9_-]+')
+_EXPORT_MEMBER_UNDERSCORES = re.compile(r'_+')
+
 if TYPE_CHECKING:
     from acqstore.acq_image.acq_image import AcqImage
     from acqstore.nwb_io import NwbMetadata
+
+
+def _sanitize_export_member_segment(segment: str) -> str:
+    """Return one path segment sanitized for use inside an export member id."""
+    text = segment.replace('+', '')
+    text = re.sub(r'\s+', '_', text)
+    text = text.replace('.', '_')
+    text = _EXPORT_MEMBER_DISALLOWED.sub('_', text)
+    text = _EXPORT_MEMBER_UNDERSCORES.sub('_', text)
+    return text.strip('_')
+
+
+def _sanitize_export_member_id(rel_path: str) -> str:
+    """Return a single-segment export member id from a relative path.
+
+    Args:
+        rel_path: Slash-separated path relative to the list source root.
+
+    Returns:
+        Sanitized id with ``/`` encoded as ``__``.
+
+    Raises:
+        ValueError: If ``rel_path`` is empty, escapes with ``..``, or sanitizes
+            to an empty segment.
+    """
+    raw = str(rel_path).strip()
+    if not raw or raw.startswith('/') or '\\' in raw:
+        raise ValueError(f'rel_path must be a nonempty relative path, got {rel_path!r}')
+    parts = [part for part in raw.split('/') if part not in ('', '.')]
+    if not parts or any(part == '..' for part in parts):
+        raise ValueError(f'rel_path must be a nonempty relative path, got {rel_path!r}')
+    sanitized_parts = [_sanitize_export_member_segment(part) for part in parts]
+    if any(not part for part in sanitized_parts):
+        raise ValueError(f'rel_path sanitizes to an empty export member id: {rel_path!r}')
+    return '__'.join(sanitized_parts)
 
 
 def _build_file_list(path: str | Path, file_types: Sequence[str], *, folder_depth: int = 4) -> list[str]:
@@ -811,6 +851,68 @@ class AcqImageList:
     def get_files(self) -> Sequence[AcqImage]:
         """Return files in stable display order."""
         return tuple(self._files)
+
+    def relative_path(self, acq_image: AcqImage) -> str:
+        """Return the unsanitized source path relative to this list's root.
+
+        File-backed members are resolved against ``source_root_path``. In-memory
+        ``memory://`` members return the logical source id after the scheme
+        (useful for tests and synthetic lists).
+
+        Args:
+            acq_image: Acquisition that belongs to this list.
+
+        Returns:
+            Slash-separated relative path (may contain spaces and extensions).
+
+        Raises:
+            ValueError: If the acquisition is not in this list, has no usable
+                relative representation, or escapes the source root.
+        """
+        owned = self.get_file_by_id(acq_image.file_id)
+        if owned is None:
+            raise ValueError(f'Acquisition is not in this list: {acq_image.file_id!r}')
+        source_path = str(owned.path)
+        if source_path.startswith(_MEMORY_PATH_PREFIX):
+            relative = source_path[len(_MEMORY_PATH_PREFIX) :].strip()
+            if not relative or relative.startswith('/') or '\\' in relative:
+                raise ValueError(
+                    f'Memory acquisition has no usable relative path: {source_path!r}'
+                )
+            return Path(relative).as_posix()
+        if not self.source_root_path:
+            raise ValueError(
+                'AcqImageList.source_root_path is required to compute relative_path '
+                f'for file-backed acquisition {source_path!r}'
+            )
+        root = Path(self.source_root_path).expanduser().resolve(strict=False)
+        absolute = Path(source_path).expanduser().resolve(strict=False)
+        try:
+            return absolute.relative_to(root).as_posix()
+        except ValueError as exc:
+            raise ValueError(
+                f'Acquisition path is not under list root: path={absolute}, root={root}'
+            ) from exc
+
+    def export_member_id(self, acq_image: AcqImage) -> str:
+        """Return a sanitized single-segment id for Collection v1 export.
+
+        Built from :meth:`relative_path` with spaces and ``+`` removed/collapsed,
+        ``.`` replaced by ``_``, other unsafe characters replaced by ``_``, and
+        ``/`` encoded as ``__``.
+
+        Args:
+            acq_image: Acquisition that belongs to this list.
+
+        Returns:
+            Export-safe member id suitable for ``images/``, ``metadata/``,
+            ``analysis/``, and pool ``acq_image_id`` values.
+
+        Raises:
+            ValueError: If the relative path cannot be formed or sanitizes to an
+                empty id.
+        """
+        return _sanitize_export_member_id(self.relative_path(acq_image))
 
     def get_file_by_id(self, file_id: str) -> AcqImage | None:
         """Return one file by stable identifier.
