@@ -73,7 +73,7 @@ Within their respective scopes, member IDs, ROI IDs, analysis IDs, and resource 
 | `members` | required | Ordered list of member descriptors; MAY be empty. Order is presentation only. |
 | `created` | optional | RFC 3339 date-time for this collection representation. |
 | `producer` | optional | Object with required `name` and optional `version`; provenance only. |
-| `resources` | optional | Collection resources. In v1 it may contain `tables`. |
+| `resources` | optional | Collection resources. In v1 it may contain `tables` and/or `gui_config`. |
 | `metadata` | optional | Untyped JSON object. |
 
 Each `members[]` object has:
@@ -182,6 +182,26 @@ A conforming collection MUST satisfy all of the following:
 5. ROI relational constraints, including exclusive rectangle stops, hold.
 
 Unknown properties are rejected in typed v1 structures. Extensible scientific or producer-specific data belongs only in the explicitly untyped objects.
+
+### Optional viewer GUI config (compatible v1 extension)
+
+Collection `resources` MAY include a `gui_config` link with the same
+`{ media_type, path }` shape as other JSON companions. When present, the path
+MUST be `acqstore/gui_config.json`. The linked document has:
+
+- `format` equal to `acqstore-viewer-gui-config`
+- `version` equal to `1`
+- optional `page`, `image_viewer`, and `signal_viewer` presentation sections
+
+This companion is viewer presentation only (layout heights, NicePool open/width,
+ROI chrome, legend). It is not scientific data. The link is optional; clients
+MUST follow the declared link and MUST NOT invent a GUI preset when the key is
+absent. CloudScope-Web soft-applies a valid companion and never blocks scientific
+load on GUI parse failure. The AcqStore exporter writes the companion only when
+`CollectionV1ExportOptions.gui_config` is set (for example the Manning preset);
+default export omits both the file and the link. Unused optional companions are
+omitted from the manifest (key absent); JSON `null` is not equivalent to missing
+and is invalid.
 
 ### Optional plot-config companions (compatible v1 extension)
 

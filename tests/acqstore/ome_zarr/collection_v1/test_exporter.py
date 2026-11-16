@@ -26,6 +26,8 @@ from acqstore.acq_image.file_loaders.base_file_loader import ReferenceImage
 from acqstore.acq_image.io.ome_zarr import read_acq_pixels_ome_zarr
 from acqstore.acq_image.io.ome_zarr_collection_v1.export_options import (
     MANNING_COLLECTION_V1_EXPORT_OPTIONS,
+    MANNING_VIEWER_GUI_CONFIG,
+    CollectionV1ExportOptions,
 )
 from acqstore.acq_image.io.ome_zarr_collection_v1.exporter import (
     AcqStoreOmeZarrCollectionExporter,
@@ -60,6 +62,8 @@ def test_exports_real_independent_ome_zarr_image(
     assert (destination / member['ome_zarr']).is_dir()
     loaded = read_acq_pixels_ome_zarr(destination / member['ome_zarr'], lazy=False)
     assert loaded.shape == image.pixels.shape
+    assert 'gui_config' not in manifest.get('resources', {})
+    assert not (destination / 'acqstore' / 'gui_config.json').exists()
 
 
 def test_rejects_duplicate_export_member_ids(
@@ -480,3 +484,33 @@ def test_manning_options_filter_events_and_members_visibility(
     sidecar_names = {column['name'] for column in columns_sidecar}
     assert 'rise_events' not in sidecar_names
     assert 'user_events' in sidecar_names
+
+    gui_link = manifest['resources']['gui_config']
+    assert gui_link == {
+        'media_type': 'application/json',
+        'path': 'acqstore/gui_config.json',
+    }
+    gui_config = json.loads((destination / gui_link['path']).read_text())
+    assert gui_config == dict(MANNING_VIEWER_GUI_CONFIG)
+
+
+def test_exports_explicit_gui_config_without_tables(
+    tmp_path: Path,
+    make_acq_image: Callable[..., AcqImage],
+    make_acq_image_list: Callable[..., AcqImageList],
+) -> None:
+    """Write resources.gui_config even when no collection tables are exported."""
+    destination = tmp_path / 'gui-only.ome.zarr'
+    options = CollectionV1ExportOptions(gui_config=MANNING_VIEWER_GUI_CONFIG)
+
+    AcqStoreOmeZarrCollectionExporter(
+        destination,
+        options=options,
+    ).export(make_acq_image_list(make_acq_image()))
+
+    validate_collection(destination, get_schema_path())
+    manifest = json.loads((destination / 'acqstore' / 'collection.json').read_text())
+    assert 'tables' not in manifest['resources']
+    assert manifest['resources']['gui_config']['path'] == 'acqstore/gui_config.json'
+    gui_config = json.loads((destination / 'acqstore' / 'gui_config.json').read_text())
+    assert gui_config == dict(MANNING_VIEWER_GUI_CONFIG)

@@ -606,12 +606,52 @@
       },
       "additionalProperties": false
     },
+    "viewerGuiConfig": {
+      "type": "object",
+      "description": "Optional CloudScope-Web viewer presentation companion (layout, ROI chrome, legend). Not scientific data.",
+      "required": ["format", "version"],
+      "properties": {
+        "format": { "const": "acqstore-viewer-gui-config" },
+        "version": { "const": 1 },
+        "page": {
+          "type": "object",
+          "properties": {
+            "collection_table_height_px": { "type": "number" },
+            "image_viewer_height_px": { "type": "number" },
+            "signal_plot_height_px": { "type": "number" },
+            "nicepool_open": { "type": "boolean" },
+            "nicepool_width_px": { "type": "number" }
+          },
+          "additionalProperties": false
+        },
+        "image_viewer": {
+          "type": "object",
+          "properties": {
+            "roi_chrome_enabled": { "type": "boolean" },
+            "roi_toolbar_visible": { "type": "boolean" },
+            "roi_editing_enabled": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "signal_viewer": {
+          "type": "object",
+          "properties": {
+            "legend_visible": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "collectionResources": {
       "type": "object",
       "properties": {
         "tables": {
           "type": "array",
           "items": { "$ref": "#/$defs/collectionTableResource" }
+        },
+        "gui_config": {
+          "$ref": "#/$defs/plotConfigLink"
         }
       },
       "additionalProperties": false

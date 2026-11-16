@@ -164,3 +164,70 @@ def test_rejects_missing_analysis_csv(collection: Path) -> None:
     (collection / 'analysis' / 'kymograph-001' / 'velocity.csv').unlink()
     with pytest.raises(ConformanceError, match='Missing analysis CSV resource'):
         validate_collection(collection, _schema_path())
+
+
+def test_rejects_missing_viewer_gui_config_file(collection: Path) -> None:
+    """Reject a linked gui_config companion that does not exist."""
+    _mutate(
+        collection / 'acqstore' / 'collection.json',
+        lambda value: value.setdefault('resources', {}).update(
+            gui_config={
+                'media_type': 'application/json',
+                'path': 'acqstore/gui_config.json',
+            }
+        ),
+    )
+    with pytest.raises(ConformanceError, match='Missing viewer gui config'):
+        validate_collection(collection, _schema_path())
+
+
+def test_rejects_wrong_viewer_gui_config_path(collection: Path) -> None:
+    """Reject a gui_config link that is not the locked companion path."""
+    gui_path = collection / 'acqstore' / 'gui_config.json'
+    gui_path.write_text(
+        json.dumps(
+            {
+                'format': 'acqstore-viewer-gui-config',
+                'version': 1,
+            }
+        )
+        + '\n',
+        encoding='utf-8',
+    )
+    _mutate(
+        collection / 'acqstore' / 'collection.json',
+        lambda value: value.setdefault('resources', {}).update(
+            gui_config={
+                'media_type': 'application/json',
+                'path': 'acqstore/other-gui.json',
+            }
+        ),
+    )
+    with pytest.raises(ConformanceError, match='resources.gui_config.path'):
+        validate_collection(collection, _schema_path())
+
+
+def test_rejects_invalid_viewer_gui_config_payload(collection: Path) -> None:
+    """Reject a linked gui_config companion with bad format/version."""
+    gui_path = collection / 'acqstore' / 'gui_config.json'
+    gui_path.write_text(
+        json.dumps(
+            {
+                'format': 'wrong-format',
+                'version': 1,
+            }
+        )
+        + '\n',
+        encoding='utf-8',
+    )
+    _mutate(
+        collection / 'acqstore' / 'collection.json',
+        lambda value: value.setdefault('resources', {}).update(
+            gui_config={
+                'media_type': 'application/json',
+                'path': 'acqstore/gui_config.json',
+            }
+        ),
+    )
+    with pytest.raises(ConformanceError, match='Schema error'):
+        validate_collection(collection, _schema_path())

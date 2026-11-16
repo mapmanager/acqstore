@@ -275,6 +275,41 @@ def _validate_nicepool_dataset(
         )
 
 
+_GUI_CONFIG_PATH = 'acqstore/gui_config.json'
+
+
+def _validate_viewer_gui_config(
+    root: Path,
+    collection: dict[str, Any],
+    schema: dict[str, Any],
+) -> None:
+    """Validate an optional viewer GUI config companion when linked.
+
+    Args:
+        root: Collection root.
+        collection: Parsed ``collection.json`` document.
+        schema: Canonical schema including ``viewerGuiConfig``.
+
+    Raises:
+        ConformanceError: If the link path, file, or payload is invalid.
+    """
+    gui_link = collection.get('resources', {}).get('gui_config')
+    if gui_link is None:
+        return
+    if gui_link['path'] != _GUI_CONFIG_PATH:
+        raise ConformanceError(
+            f"resources.gui_config.path {gui_link['path']!r} must be {_GUI_CONFIG_PATH!r}"
+        )
+    path = resolve_existing(root, gui_link['path'], 'viewer gui config')
+    try:
+        payload = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        raise ConformanceError(f'Cannot read viewer gui config {path}: {exc}') from exc
+    payload_schema = {key: value for key, value in schema.items() if key != 'oneOf'}
+    payload_schema['$ref'] = '#/$defs/viewerGuiConfig'
+    schema_validate(Draft202012Validator(payload_schema), payload, gui_link['path'])
+
+
 def validate_collection(root: Path, schema_path: Path) -> None:
     """Validate one complete AcqStore v1 additive resource graph.
 
@@ -315,6 +350,8 @@ def validate_collection(root: Path, schema_path: Path) -> None:
             resolve_existing(root, columns_link["path"], "collection columns companion")
         _validate_plot_config(root, resource, [resource], schema, "nicePoolConfig")
         _validate_nicepool_dataset(root, resource, schema)
+
+    _validate_viewer_gui_config(root, collection, schema)
 
     for member in members:
         image_id = member["id"]

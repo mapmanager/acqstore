@@ -962,8 +962,21 @@ class AcqStoreOmeZarrCollectionExporter:
             'members_table': members_table_document(self._options),
             'members': results,
         }
+        resources: dict[str, Any] = {}
         if table_resources:
-            document['resources'] = {'tables': table_resources}
+            resources['tables'] = table_resources
+        if self._options.gui_config is not None:
+            gui_relative = Path('acqstore') / 'gui_config.json'
+            AcqStoreOmeZarrImageExporter._write_json(
+                staged / gui_relative,
+                dict(self._options.gui_config),
+            )
+            resources['gui_config'] = {
+                'media_type': 'application/json',
+                'path': gui_relative.as_posix(),
+            }
+        if resources:
+            document['resources'] = resources
         AcqStoreOmeZarrImageExporter._write_json(
             staged / 'acqstore' / 'collection.json',
             document,
