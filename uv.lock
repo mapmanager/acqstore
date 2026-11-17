@@ -91,7 +91,7 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.17.1" },
     { name = "tabulate", specifier = ">=0.10.0" },
     { name = "tifffile", specifier = ">=2026.4.11" },
-    { name = "zarr", specifier = ">=3.4.0" },
+    { name = "zarr", specifier = ">=3.4.0,<4" },
 ]
 provides-extras = ["nwb", "nwb-remote"]
 
