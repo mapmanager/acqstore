@@ -29,6 +29,29 @@ from acqstore.acq_image.analysis.velocity_analysis.radon_core import (
     run_radon_velocity,
 )
 
+# Provenance marker written into radon_velocity summary by kymflow v1 import.
+# Kept here (analysis core) so AcqAnalysisSet can gate mutations without
+# importing the kymflow_v1 importer package.
+VELOCITY_SOURCE_SUMMARY_KEY = "velocity_source"
+KYMFLOW_V1_VELOCITY_SOURCE = "kymflow_v1"
+
+
+def is_kymflow_v1_imported_velocity(analysis: BaseAnalysis) -> bool:
+    """Return whether an analysis is Radon velocity imported from kymflow v1.
+
+    Missing ``velocity_source`` is treated as not imported (native / unmarked).
+
+    Args:
+        analysis: Analysis instance to inspect.
+
+    Returns:
+        True when this is ``radon_velocity`` whose summary marks kymflow v1.
+    """
+    if analysis.key.analysis_name != RadonVelocityAnalysis.analysis_name:
+        return False
+    source = analysis.result.summary.get(VELOCITY_SOURCE_SUMMARY_KEY)
+    return source == KYMFLOW_V1_VELOCITY_SOURCE
+
 
 class RadonVelocityDetectionParams(BaseModel):
     """Detection parameters for Radon velocity analysis."""
@@ -83,6 +106,12 @@ class RadonVelocityAnalysis(BaseAnalysis):
         AnalysisTableColumn(name="analysis_date", category="Velocity", visible=False),
         AnalysisTableColumn(name="analysis_time", category="Velocity", visible=False),
         AnalysisTableColumn(name="analysis_version", category="Velocity", visible=False),
+        AnalysisTableColumn(
+            name=VELOCITY_SOURCE_SUMMARY_KEY,
+            axis_label="Velocity source",
+            category="Velocity",
+            visible=True,
+        ),
         AnalysisTableColumn(
             name="num_windows",
             axis_label="Velocity windows",

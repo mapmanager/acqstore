@@ -16,6 +16,10 @@ from acqstore.acq_image.analysis.model import (
     BaseAnalysis,
 )
 from acqstore.acq_image.analysis.registry import get_analysis_class
+from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import (
+    KYMFLOW_V1_VELOCITY_SOURCE,
+    is_kymflow_v1_imported_velocity,
+)
 
 
 class AcqAnalysisSet:
@@ -255,6 +259,7 @@ class AcqAnalysisSet:
         roi_id: int,
         detection_params: dict[str, Any] | None = None,
         replace_existing: bool = False,
+        force: bool = False,
         execution_options: dict[str, Any] | None = None,
         context: AnalysisRunContext | None = None,
     ) -> BaseAnalysis:
@@ -279,6 +284,8 @@ class AcqAnalysisSet:
             replace_existing: If True, remove any existing analysis with the
                 same identity before creating the new one. If False, a
                 duplicate identity raises ``ValueError``.
+            force: When True, allow replacing a kymflow-v1-imported Radon
+                velocity analysis. Defaults to False.
             execution_options: Optional runtime execution options forwarded to
                 the analysis ``set_execution_options`` method (for example
                 ``{"use_multiprocessing": False}`` for Radon velocity, which is
@@ -297,7 +304,9 @@ class AcqAnalysisSet:
             KeyError: If the analysis type is not registered.
             ValueError: If a duplicate identity exists and ``replace_existing``
                 is False, or if required dependencies are missing.
-            AnalysisExclusionError: If an exclusive-group conflict exists.
+            AnalysisExclusionError: If an exclusive-group conflict exists, or if
+                replacing a protected kymflow-v1-imported velocity without
+                ``force=True``.
         """
         analysis_name = self._resolve_analysis_name(analysis)
 
@@ -318,10 +327,10 @@ class AcqAnalysisSet:
         if candidate.key in self._analyses:
             if not replace_existing:
                 raise ValueError(f"Analysis already exists: {candidate.key}")
-            self.remove(candidate.key)
+            self.remove(candidate.key, force=force)
 
         self.add(candidate)
-        self.run_analysis(candidate.key, context=context)
+        self.run_analysis(candidate.key, context=context, force=force)
         return candidate
 
     def get(self, key: AnalysisKey) -> BaseAnalysis | None:
@@ -426,18 +435,29 @@ class AcqAnalysisSet:
         )
         return self.get(key)
 
-    def remove(self, key: AnalysisKey) -> bool:
+    def remove(self, key: AnalysisKey, *, force: bool = False) -> bool:
         """Remove one analysis by key.
 
         Args:
             key: Analysis identity to remove.
+            force: When True, allow removing a kymflow-v1-imported Radon
+                velocity analysis. Defaults to False.
 
         Returns:
             True if an analysis was removed, False if no analysis existed for
             the key.
+
+        Raises:
+            AnalysisExclusionError: If the analysis is protected kymflow-v1
+                imported velocity and ``force`` is False.
         """
         if key not in self._analyses:
             return False
+        self._raise_if_kymflow_v1_velocity_protected(
+            self._analyses[key],
+            force=force,
+            action="remove",
+        )
         del self._analyses[key]
         self.set_dirty()
         return True
@@ -483,12 +503,15 @@ class AcqAnalysisSet:
         key: AnalysisKey,
         *,
         context: AnalysisRunContext | None = None,
+        force: bool = False,
     ) -> AnalysisResult:
         """Run one analysis by key.
 
         Args:
             key: Analysis identity.
             context: Optional progress/cancellation context.
+            force: When True, allow re-running a kymflow-v1-imported Radon
+                velocity analysis. Defaults to False.
 
         Returns:
             Analysis result.
@@ -497,11 +520,18 @@ class AcqAnalysisSet:
             RuntimeError: If no data provider was configured.
             KeyError: If the analysis does not exist.
             ValueError: If required dependencies are missing.
+            AnalysisExclusionError: If the analysis is protected kymflow-v1
+                imported velocity and ``force`` is False.
         """
         if self._data_provider is None:
             raise RuntimeError("Cannot run analysis without a data provider")
 
         analysis = self.get_required(key)
+        self._raise_if_kymflow_v1_velocity_protected(
+            analysis,
+            force=force,
+            action="run",
+        )
         dependencies = self.require_dependencies(analysis)
         result = analysis.run(
             self._data_provider,
@@ -512,35 +542,85 @@ class AcqAnalysisSet:
         self.set_dirty()
         return result
 
-    def delete_roi(self, roi_id: int) -> int:
+    def delete_roi(self, roi_id: int, *, force: bool = False) -> int:
         """Delete analyses depending on one ROI.
 
         Args:
             roi_id: ROI identifier that was deleted.
+            force: When True, allow deleting analyses for an ROI that has
+                kymflow-v1-imported Radon velocity. Defaults to False.
 
         Returns:
             Number of analyses removed.
+
+        Raises:
+            AnalysisExclusionError: If the ROI has protected kymflow-v1
+                imported velocity and ``force`` is False.
         """
         keys = [key for key in self._analyses if key.roi_id == roi_id]
+        if not force:
+            for key in keys:
+                self._raise_if_kymflow_v1_velocity_protected(
+                    self._analyses[key],
+                    force=False,
+                    action="delete_roi",
+                )
         for key in keys:
             del self._analyses[key]
         if keys:
             self.set_dirty()
         return len(keys)
 
-    def edit_roi(self, roi_id: int) -> int:
+    def edit_roi(self, roi_id: int, *, force: bool = False) -> int:
         """Delete analyses depending on one edited ROI.
 
         For v1, ROI edits invalidate dependent analyses and users can rerun
-        analysis after the edit.
+        analysis after the edit. ROIs with kymflow-v1-imported velocity are
+        protected unless ``force=True``.
 
         Args:
             roi_id: ROI identifier that was edited.
+            force: When True, allow invalidating protected imported velocity.
+                Defaults to False.
 
         Returns:
             Number of analyses removed.
+
+        Raises:
+            AnalysisExclusionError: If the ROI has protected kymflow-v1
+                imported velocity and ``force`` is False.
         """
-        return self.delete_roi(roi_id)
+        return self.delete_roi(roi_id, force=force)
+
+    @staticmethod
+    def _raise_if_kymflow_v1_velocity_protected(
+        analysis: BaseAnalysis,
+        *,
+        force: bool,
+        action: str,
+    ) -> None:
+        """Raise when mutating a kymflow-v1-imported Radon velocity analysis.
+
+        Args:
+            analysis: Candidate analysis.
+            force: When True, skip the protection check.
+            action: Short action name for the error message.
+
+        Raises:
+            AnalysisExclusionError: If the analysis is protected and ``force``
+                is False.
+        """
+        if force:
+            return
+        if not is_kymflow_v1_imported_velocity(analysis):
+            return
+        raise AnalysisExclusionError(
+            f"Cannot {action} {analysis.key.analysis_name!r} for "
+            f"channel={analysis.key.channel}, roi_id={analysis.key.roi_id}: "
+            f"velocity was imported from kymflow v1 "
+            f"(summary velocity_source={KYMFLOW_V1_VELOCITY_SOURCE!r}). "
+            "Pass force=True to override."
+        )
 
     def serialize_json_analysis(self) -> list[dict[str, Any]]:
         """Return JSON-serializable records for all analyses.

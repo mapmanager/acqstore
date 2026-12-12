@@ -21,10 +21,11 @@ Those are read from the source only.
 
 - Discover all `*.tif` under the source (no manifest CSV subset).
 - Default ROI mode: **first** = `min(roi_id)`; other ROIs skipped.
-- Missing velocity/events for the selected ROI: **report and skip** that part.
+- Missing velocity/events for the selected ROI: **report and skip** that part
+  (warnings; does not fail dry-run by itself).
 - Destination must be new (refuse if path already exists).
 - When `destination_dir` is omitted, auto-name:
-  `{source.name}-acqstore-{HHMMSS}` beside the source folder.
+  `{source.name}-acqstore-YYYYMMDD-HHMMSS` beside the source folder.
 
 ## Main entry
 
@@ -36,8 +37,21 @@ report = import_kymflow_v1_folder(
     destination_dir=None,   # or an explicit new empty path
     dry_run=True,           # True: report only; False: copy + convert + save
     roi_mode="first",       # or "all"
+    on_progress=None,       # optional Callable[[ImportProgress], None]
 )
+if report.succeeded:
+    ...
 ```
+
+### Dry-run success (`report.succeeded`)
+
+Fails when any of:
+
+- zero `*.tif` discovered
+- destination path already exists
+- any per-file `errors` (e.g. missing stem JSON, no ROIs)
+
+Warnings alone (missing velocity/events, missing txt) do **not** fail dry-run.
 
 ### Options (first cut)
 
@@ -47,7 +61,8 @@ report = import_kymflow_v1_folder(
 | `roi_mode` | `"first"` | `"first"` = min roi_id; `"all"` = every ROI |
 | `point_event_duration_sec` | `0.1` | Expand point-like v1 events |
 | `channel_map` | `{1: 0}` | v1 channel label → AcqStore channel |
-| `destination_dir` | auto | Sibling `*-acqstore-HHMMSS` when `None` |
+| `destination_dir` | auto | Sibling `*-acqstore-YYYYMMDD-HHMMSS` when `None` |
+| `on_progress` | `None` | Optional progress hook for CLI/GUI |
 
 ## Destination layout (AcqStore)
 
@@ -61,6 +76,22 @@ Relative tree mirrors the source TIFF hierarchy. For each `foo.tif`:
 
 v1 artifacts such as `foo.json` and `flow-analysis/` are **not** written here.
 
+## Imported velocity provenance
+
+Imported `radon_velocity` summaries include:
+
+```json
+"velocity_source": "kymflow_v1"
+```
+
+`analysis_version` remains the AcqStore algorithm version (currently `1`).
+Missing `velocity_source` means native / unmarked velocity (not protected).
+
+AcqStore refuses `run_analysis` / `remove` / `delete_roi` (and therefore
+CloudScope ROI edit, which clears analyses via `delete_roi`) for that
+imported velocity unless `force=True`. Event analysis is not gated by this
+marker.
+
 ## Dev CLI
 
 From the `acqstore` repo root:
@@ -69,5 +100,5 @@ From the `acqstore` repo root:
 uv run python src/acqstore/acq_image/io/kymflow_v1/import_folder.py
 ```
 
-Hard-coded Declan source and `DRY_RUN` live in the module `__main__` block.
-Set `DRY_RUN = False` for a real save-as run (auto timestamped destination).
+Always runs **dry-run first**. Only if `succeeded` is true does it run the real
+save-as into the same auto destination. Progress lines print via `on_progress`.

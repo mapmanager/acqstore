@@ -9,6 +9,11 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 
+from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import (
+    KYMFLOW_V1_VELOCITY_SOURCE,
+    VELOCITY_SOURCE_SUMMARY_KEY,
+)
+
 DEFAULT_CHANNEL_MAP: dict[int, int] = {1: 0}
 DEFAULT_POINT_EVENT_DURATION_SEC = 0.1
 
@@ -238,6 +243,7 @@ def velocity_summary_from_table(
         "analysis_date": analysis_date,
         "analysis_time": analysis_time,
         "analysis_version": analysis_version,
+        VELOCITY_SOURCE_SUMMARY_KEY: KYMFLOW_V1_VELOCITY_SOURCE,
         "num_windows": int(len(table)),
         "velocity_mean": mean,
         "velocity_median": median,

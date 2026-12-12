@@ -2,7 +2,30 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True, slots=True)
+class ImportProgress:
+    """Progress event for dry-run or copy/convert.
+
+    Args:
+        phase: ``dry_run`` or ``copy_convert``.
+        index: One-based current file index within the phase.
+        total: Total files in the phase.
+        rel_tif: Source-relative TIFF path, or ``None`` for phase-level messages.
+        message: Short human-readable status line.
+    """
+
+    phase: str
+    index: int
+    total: int
+    rel_tif: str | None
+    message: str
+
+
+ProgressCallback = Callable[[ImportProgress], None]
 
 
 @dataclass(slots=True)
@@ -52,6 +75,7 @@ class KymflowV1ImportReport:
         dry_run: Whether this report came from a dry-run (no writes).
         roi_mode: ROI selection mode used (``first`` or ``all``).
         files: Per-file statuses in discovery order.
+        folder_errors: Folder-level failures (zero files, destination exists, …).
     """
 
     source_dir: str
@@ -59,6 +83,7 @@ class KymflowV1ImportReport:
     dry_run: bool
     roi_mode: str
     files: list[FileImportStatus] = field(default_factory=list)
+    folder_errors: list[str] = field(default_factory=list)
 
     @property
     def file_count(self) -> int:
@@ -75,6 +100,24 @@ class KymflowV1ImportReport:
         """Return number of files that completed ``AcqImage.save()``."""
         return sum(1 for item in self.files if item.saved)
 
+    @property
+    def succeeded(self) -> bool:
+        """Return whether this report is a success for gating a real run.
+
+        Dry-run success requires: no folder-level errors, at least one file,
+        and no per-file errors. Warnings alone do not fail. Real-run success
+        uses the same file/folder error rules (partial per-file failures make
+        ``succeeded`` false even when other files saved).
+
+        Returns:
+            True when there are no folder or per-file errors and ``file_count > 0``.
+        """
+        if self.folder_errors:
+            return False
+        if self.file_count == 0:
+            return False
+        return self.error_count == 0
+
     def summary_lines(self) -> list[str]:
         """Return short human-readable summary lines for CLI printing.
 
@@ -89,5 +132,8 @@ class KymflowV1ImportReport:
             f"files={self.file_count}",
             f"saved={self.saved_count}",
             f"files_with_errors={self.error_count}",
+            f"succeeded={self.succeeded}",
         ]
+        for error in self.folder_errors:
+            lines.append(f"folder_error={error}")
         return lines

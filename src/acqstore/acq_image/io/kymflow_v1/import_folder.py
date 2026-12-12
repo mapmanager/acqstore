@@ -8,6 +8,7 @@ and sibling Olympus ``*.txt``, then AcqStore sidecars/analysis via
 from __future__ import annotations
 
 import shutil
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -31,15 +32,17 @@ from acqstore.acq_image.io.kymflow_v1.map import (
 )
 from acqstore.acq_image.io.kymflow_v1.report import (
     FileImportStatus,
+    ImportProgress,
     KymflowV1ImportReport,
+    ProgressCallback,
 )
 from acqstore.acq_image.io.kymflow_v1 import v1_read
 
 
 def default_destination_dir(source_dir: Path | str) -> Path:
-    """Build a pristine sibling destination path with local ``HHMMSS`` stamp.
+    """Build a pristine sibling destination path with local date/time stamp.
 
-    Example: ``…/declan-stall-v1-acqstore-143052``.
+    Example: ``…/declan-stall-v1-acqstore-20260312-131500``.
 
     Args:
         source_dir: kymflow v1 source folder.
@@ -48,7 +51,7 @@ def default_destination_dir(source_dir: Path | str) -> Path:
         Destination path under the source parent.
     """
     source = Path(source_dir).expanduser().resolve()
-    stamp = datetime.now().strftime("%H%M%S")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     return source.parent / f"{source.name}-acqstore-{stamp}"
 
 
@@ -60,6 +63,7 @@ def import_kymflow_v1_folder(
     roi_mode: RoiMode = "first",
     point_event_duration_sec: float = DEFAULT_POINT_EVENT_DURATION_SEC,
     channel_map: dict[int, int] | None = None,
+    on_progress: ProgressCallback | None = None,
 ) -> KymflowV1ImportReport:
     """Import a kymflow v1 folder to a new AcqStore folder, or dry-run a report.
 
@@ -72,13 +76,16 @@ def import_kymflow_v1_folder(
         point_event_duration_sec: Duration used to expand point-like v1 events.
         channel_map: v1 channel label -> AcqStore 0-based channel. Defaults to
             ``{1: 0}``.
+        on_progress: Optional progress callback for CLI/GUI feedback. Receives
+            :class:`ImportProgress` per file (and phase bookends).
 
     Returns:
-        Structured import report.
+        Structured import report. Check :attr:`KymflowV1ImportReport.succeeded`
+        before treating a dry-run as a green light for a real write.
 
     Raises:
         FileNotFoundError: If the source folder is missing.
-        FileExistsError: If the destination already exists (run mode only).
+        FileExistsError: If the destination already exists (real-run only).
         ValueError: If ``roi_mode`` is invalid.
     """
     if roi_mode not in ("first", "all"):
@@ -95,6 +102,8 @@ def import_kymflow_v1_folder(
 
     resolved_channel_map = dict(channel_map or DEFAULT_CHANNEL_MAP)
     rel_tif_paths = discover_rel_tif_paths(source)
+    total = len(rel_tif_paths)
+    phase = "dry_run" if dry_run else "copy_convert"
 
     report = KymflowV1ImportReport(
         source_dir=str(source),
@@ -103,8 +112,39 @@ def import_kymflow_v1_folder(
         roi_mode=roi_mode,
     )
 
+    if total == 0:
+        report.folder_errors.append(f"No *.tif files found under {source}")
+
+    if destination.exists():
+        msg = f"Destination already exists (refusing overwrite): {destination}"
+        if dry_run:
+            report.folder_errors.append(msg)
+        else:
+            raise FileExistsError(msg)
+
+    _emit_progress(
+        on_progress,
+        ImportProgress(
+            phase=phase,
+            index=0,
+            total=total,
+            rel_tif=None,
+            message=f"start {phase}: {total} file(s)",
+        ),
+    )
+
     if dry_run:
-        for rel in rel_tif_paths:
+        for index, rel in enumerate(rel_tif_paths, start=1):
+            _emit_progress(
+                on_progress,
+                ImportProgress(
+                    phase=phase,
+                    index=index,
+                    total=total,
+                    rel_tif=rel,
+                    message=f"plan {rel}",
+                ),
+            )
             report.files.append(
                 _plan_one_file(
                     source,
@@ -114,15 +154,44 @@ def import_kymflow_v1_folder(
                     point_event_duration_sec=point_event_duration_sec,
                 )
             )
+        _emit_progress(
+            on_progress,
+            ImportProgress(
+                phase=phase,
+                index=total,
+                total=total,
+                rel_tif=None,
+                message=f"done {phase}: succeeded={report.succeeded}",
+            ),
+        )
         return report
 
-    if destination.exists():
-        raise FileExistsError(
-            f"Destination already exists (refusing overwrite): {destination}"
+    if total == 0:
+        _emit_progress(
+            on_progress,
+            ImportProgress(
+                phase=phase,
+                index=0,
+                total=0,
+                rel_tif=None,
+                message=f"done {phase}: succeeded={report.succeeded}",
+            ),
         )
+        return report
+
     destination.mkdir(parents=True, exist_ok=False)
 
-    for rel in rel_tif_paths:
+    for index, rel in enumerate(rel_tif_paths, start=1):
+        _emit_progress(
+            on_progress,
+            ImportProgress(
+                phase=phase,
+                index=index,
+                total=total,
+                rel_tif=rel,
+                message=f"copy/convert {rel}",
+            ),
+        )
         status = _import_one_file(
             source,
             destination,
@@ -133,7 +202,34 @@ def import_kymflow_v1_folder(
         )
         report.files.append(status)
 
+    _emit_progress(
+        on_progress,
+        ImportProgress(
+            phase=phase,
+            index=total,
+            total=total,
+            rel_tif=None,
+            message=(
+                f"done {phase}: saved={report.saved_count}/{total} "
+                f"succeeded={report.succeeded}"
+            ),
+        ),
+    )
     return report
+
+
+def _emit_progress(
+    on_progress: ProgressCallback | None,
+    progress: ImportProgress,
+) -> None:
+    """Invoke an optional progress callback.
+
+    Args:
+        on_progress: Caller hook, or ``None``.
+        progress: Progress payload.
+    """
+    if on_progress is not None:
+        on_progress(progress)
 
 
 def _plan_one_file(
@@ -491,17 +587,44 @@ def _print_report(report: KymflowV1ImportReport) -> None:
             print(f"    error: {error}")
 
 
+def _cli_progress(progress: ImportProgress) -> None:
+    """Print progress lines for the dev CLI runner."""
+    if progress.rel_tif is None:
+        print(f"[{progress.phase}] {progress.message}")
+        return
+    print(
+        f"[{progress.phase} {progress.index}/{progress.total}] {progress.message}"
+    )
+
+
 if __name__ == "__main__":
-    # Dev runner: hard-coded Declan v1 source; auto timestamped destination.
+    # Dev runner: dry-run first; real save-as only when dry-run succeeds.
     SRC = Path(
         "/Users/cudmore/data/declan-manuscript-2026/data/stall-analysis/declan-stall-v1"
     )
-    DRY_RUN = False
+    DST = default_destination_dir(SRC)
 
-    result = import_kymflow_v1_folder(
+    print("=== dry-run ===")
+    dry_report = import_kymflow_v1_folder(
         SRC,
-        destination_dir=None,
-        dry_run=DRY_RUN,
+        destination_dir=DST,
+        dry_run=True,
         roi_mode="first",
+        on_progress=_cli_progress,
     )
-    _print_report(result)
+    _print_report(dry_report)
+
+    if not dry_report.succeeded:
+        print("dry-run failed; skipping real import")
+        sys.exit(1)
+
+    print("=== real import ===")
+    real_report = import_kymflow_v1_folder(
+        SRC,
+        destination_dir=DST,
+        dry_run=False,
+        roi_mode="first",
+        on_progress=_cli_progress,
+    )
+    _print_report(real_report)
+    sys.exit(0 if real_report.succeeded else 1)
