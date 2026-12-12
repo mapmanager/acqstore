@@ -131,6 +131,46 @@ def test_radon_batch_skips_existing_roi_primary_conflict() -> None:
     assert "diameter" in result.message
 
 
+def test_radon_batch_skips_kymflow_v1_imported_velocity() -> None:
+    """Batch must skip kymflow_v1 velocity without overwriting it."""
+    from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import (
+        KYMFLOW_V1_SKIP_MESSAGE,
+        KYMFLOW_V1_VELOCITY_SOURCE,
+        VELOCITY_SOURCE_SUMMARY_KEY,
+    )
+
+    acq = FakeAcqImage("fake.tif")
+    roi = acq.rois.create_rect_roi()
+    analysis = acq.analysis_set.create(
+        "radon_velocity",
+        channel=0,
+        roi_id=roi.roi_id,
+        detection_params={"window_width": 16},
+    )
+    analysis.result.summary = {
+        VELOCITY_SOURCE_SUMMARY_KEY: KYMFLOW_V1_VELOCITY_SOURCE,
+        "velocity_mean": 1.23,
+    }
+    strategy = RadonVelocityBatchStrategy(
+        channel=0,
+        roi_mode=RoiBatchMode.ANALYZE_EXISTING_ROI,
+        roi_id=roi.roi_id,
+        detection_params={"window_width": 16},
+        use_multiprocessing=False,
+    )
+
+    result = strategy.process_file(acq, cancel_event=__import__("threading").Event())
+
+    assert result.outcome is BatchFileOutcome.SKIPPED_CONFLICT
+    assert result.message == KYMFLOW_V1_SKIP_MESSAGE
+    remaining = acq.analysis_set.as_list()
+    assert len(remaining) == 1
+    assert remaining[0].result.summary.get(VELOCITY_SOURCE_SUMMARY_KEY) == (
+        KYMFLOW_V1_VELOCITY_SOURCE
+    )
+    assert remaining[0].result.summary.get("velocity_mean") == 1.23
+
+
 def test_radon_batch_returns_cancelled_when_cancel_requested_before_file() -> None:
     """Batch strategy should honor a pre-set cancellation event."""
     import threading

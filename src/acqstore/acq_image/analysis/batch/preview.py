@@ -10,6 +10,10 @@ from typing import TYPE_CHECKING
 
 from acqstore.acq_image.analysis.batch.roi_mode import RoiBatchMode
 from acqstore.acq_image.analysis.batch.types import BatchFileOutcome
+from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import (
+    KYMFLOW_V1_SKIP_MESSAGE,
+    is_kymflow_v1_imported_velocity,
+)
 from acqstore.acq_image.roi import RectROI
 
 if TYPE_CHECKING:
@@ -199,6 +203,17 @@ def _preview_one(
             roi_id=int(roi_id),
             outcome=BatchPreviewOutcome.SKIPPED_CONFLICT,
             message=f"conflict with {existing.key.analysis_name}",
+        )
+    if existing is not None and is_kymflow_v1_imported_velocity(existing):
+        return BatchPreviewRow(
+            file_id=file_id,
+            file_name=file_name,
+            analysis_name=analysis_name,
+            channel=channel,
+            roi_mode=roi_mode,
+            roi_id=int(roi_id),
+            outcome=BatchPreviewOutcome.SKIPPED_CONFLICT,
+            message=KYMFLOW_V1_SKIP_MESSAGE,
         )
     if existing is not None:
         message = f"will replace existing {analysis_name}"

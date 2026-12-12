@@ -112,6 +112,38 @@ def test_preview_existing_same_analysis_will_replace() -> None:
     assert rows[0].message == "will replace existing diameter"
 
 
+def test_preview_existing_kymflow_v1_velocity_is_conflict_skip() -> None:
+    """Preview must not treat kymflow_v1 velocity as a replaceable PENDING run."""
+    from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import (
+        KYMFLOW_V1_SKIP_MESSAGE,
+        KYMFLOW_V1_VELOCITY_SOURCE,
+        VELOCITY_SOURCE_SUMMARY_KEY,
+    )
+
+    acq = FakeAcqImage("/tmp/a.oir")
+    roi = acq.rois.create_rect_roi()
+    analysis = acq.analysis_set.create(
+        "radon_velocity",
+        channel=0,
+        roi_id=roi.roi_id,
+        detection_params={"window_width": 16},
+    )
+    analysis.result.summary = {
+        VELOCITY_SOURCE_SUMMARY_KEY: KYMFLOW_V1_VELOCITY_SOURCE,
+    }
+
+    rows = preview_batch_rows(
+        [acq],
+        analysis_name="radon_velocity",
+        roi_mode=RoiBatchMode.ANALYZE_EXISTING_ROI,
+        roi_id=roi.roi_id,
+        channel=0,
+    )
+
+    assert rows[0].outcome is BatchPreviewOutcome.SKIPPED_CONFLICT
+    assert rows[0].message == KYMFLOW_V1_SKIP_MESSAGE
+
+
 def test_preview_existing_opposing_primary_analysis_is_conflict_skip() -> None:
     """Preview should skip files with an opposing primary analysis."""
     acq = FakeAcqImage("/tmp/a.oir")

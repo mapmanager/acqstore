@@ -26,7 +26,9 @@ from acqstore.acq_image.analysis.model import (
     AnalysisRunContext,
 )
 from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import (
+    KYMFLOW_V1_SKIP_MESSAGE,
     RadonVelocityAnalysis,
+    is_kymflow_v1_imported_velocity,
 )
 
 
@@ -101,9 +103,17 @@ class RadonVelocityBatchStrategy:
             )
 
         key = AnalysisKey(self.analysis_name, self._channel, target_roi_id)
-        acq_image.analysis_set.remove(key)
+        existing = acq_image.analysis_set.get(key)
+        if existing is not None and is_kymflow_v1_imported_velocity(existing):
+            return self._result(
+                acq_image,
+                target_roi_id,
+                BatchFileOutcome.SKIPPED_CONFLICT,
+                KYMFLOW_V1_SKIP_MESSAGE,
+            )
 
         try:
+            acq_image.analysis_set.remove(key)
             analysis = acq_image.analysis_set.create(
                 self.analysis_name,
                 channel=self._channel,

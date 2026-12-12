@@ -34,6 +34,7 @@ from acqstore.acq_image.analysis.velocity_analysis.radon_core import (
 # importing the kymflow_v1 importer package.
 VELOCITY_SOURCE_SUMMARY_KEY = "velocity_source"
 KYMFLOW_V1_VELOCITY_SOURCE = "kymflow_v1"
+KYMFLOW_V1_SKIP_MESSAGE = "skipped kymflow_v1 import"
 
 
 def is_kymflow_v1_imported_velocity(analysis: BaseAnalysis) -> bool:
