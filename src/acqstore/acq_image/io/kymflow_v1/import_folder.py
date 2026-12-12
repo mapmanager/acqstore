@@ -1,0 +1,507 @@
+"""Import a kymflow v1 folder into a new AcqStore runtime folder (save-as).
+
+Source folder is read-only. Destination receives file-level copies of ``*.tif``
+and sibling Olympus ``*.txt``, then AcqStore sidecars/analysis via
+``AcqImage.save()``.
+"""
+
+from __future__ import annotations
+
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+from acqstore.acq_image.io.kymflow_v1.discover import (
+    destination_tif_path,
+    discover_rel_tif_paths,
+    source_tif_path,
+    source_txt_path,
+)
+from acqstore.acq_image.io.kymflow_v1.map import (
+    DEFAULT_CHANNEL_MAP,
+    DEFAULT_POINT_EVENT_DURATION_SEC,
+    RoiMode,
+    map_flow_csv_to_radon_tables,
+    map_v1_event_to_x_interval,
+    map_v1_event_type,
+    map_v1_roi_to_rect,
+    rect_roi_sidecar_dict,
+    select_roi_ids,
+    velocity_summary_from_table,
+)
+from acqstore.acq_image.io.kymflow_v1.report import (
+    FileImportStatus,
+    KymflowV1ImportReport,
+)
+from acqstore.acq_image.io.kymflow_v1 import v1_read
+
+
+def default_destination_dir(source_dir: Path | str) -> Path:
+    """Build a pristine sibling destination path with local ``HHMMSS`` stamp.
+
+    Example: ``…/declan-stall-v1-acqstore-143052``.
+
+    Args:
+        source_dir: kymflow v1 source folder.
+
+    Returns:
+        Destination path under the source parent.
+    """
+    source = Path(source_dir).expanduser().resolve()
+    stamp = datetime.now().strftime("%H%M%S")
+    return source.parent / f"{source.name}-acqstore-{stamp}"
+
+
+def import_kymflow_v1_folder(
+    source_dir: Path | str,
+    destination_dir: Path | str | None = None,
+    *,
+    dry_run: bool = False,
+    roi_mode: RoiMode = "first",
+    point_event_duration_sec: float = DEFAULT_POINT_EVENT_DURATION_SEC,
+    channel_map: dict[int, int] | None = None,
+) -> KymflowV1ImportReport:
+    """Import a kymflow v1 folder to a new AcqStore folder, or dry-run a report.
+
+    Args:
+        source_dir: Read-only kymflow v1 folder.
+        destination_dir: AcqStore save-as root. When ``None``, uses
+            :func:`default_destination_dir`.
+        dry_run: When true, do not create destination or write files; only report.
+        roi_mode: ``first`` imports ``min(roi_id)`` only; ``all`` imports every ROI.
+        point_event_duration_sec: Duration used to expand point-like v1 events.
+        channel_map: v1 channel label -> AcqStore 0-based channel. Defaults to
+            ``{1: 0}``.
+
+    Returns:
+        Structured import report.
+
+    Raises:
+        FileNotFoundError: If the source folder is missing.
+        FileExistsError: If the destination already exists (run mode only).
+        ValueError: If ``roi_mode`` is invalid.
+    """
+    if roi_mode not in ("first", "all"):
+        raise ValueError(f"Unsupported roi_mode {roi_mode!r}; expected 'first' or 'all'")
+
+    source = Path(source_dir).expanduser().resolve()
+    if not source.is_dir():
+        raise FileNotFoundError(f"kymflow v1 source folder not found: {source}")
+
+    if destination_dir is None:
+        destination = default_destination_dir(source)
+    else:
+        destination = Path(destination_dir).expanduser().resolve()
+
+    resolved_channel_map = dict(channel_map or DEFAULT_CHANNEL_MAP)
+    rel_tif_paths = discover_rel_tif_paths(source)
+
+    report = KymflowV1ImportReport(
+        source_dir=str(source),
+        destination_dir=str(destination),
+        dry_run=bool(dry_run),
+        roi_mode=roi_mode,
+    )
+
+    if dry_run:
+        for rel in rel_tif_paths:
+            report.files.append(
+                _plan_one_file(
+                    source,
+                    rel,
+                    roi_mode=roi_mode,
+                    channel_map=resolved_channel_map,
+                    point_event_duration_sec=point_event_duration_sec,
+                )
+            )
+        return report
+
+    if destination.exists():
+        raise FileExistsError(
+            f"Destination already exists (refusing overwrite): {destination}"
+        )
+    destination.mkdir(parents=True, exist_ok=False)
+
+    for rel in rel_tif_paths:
+        status = _import_one_file(
+            source,
+            destination,
+            rel,
+            roi_mode=roi_mode,
+            channel_map=resolved_channel_map,
+            point_event_duration_sec=point_event_duration_sec,
+        )
+        report.files.append(status)
+
+    return report
+
+
+def _plan_one_file(
+    source: Path,
+    rel_tif: str,
+    *,
+    roi_mode: RoiMode,
+    channel_map: dict[int, int],
+    point_event_duration_sec: float,
+) -> FileImportStatus:
+    """Build a dry-run status for one acquisition without writing."""
+    del point_event_duration_sec  # reserved for future event validation in dry-run
+    status = _base_status(source, rel_tif)
+    try:
+        _fill_roi_and_analysis_plan(
+            source,
+            rel_tif,
+            status,
+            roi_mode=roi_mode,
+            channel_map=channel_map,
+        )
+    except Exception as exc:
+        status.errors.append(str(exc))
+    return status
+
+
+def _import_one_file(
+    source: Path,
+    destination: Path,
+    rel_tif: str,
+    *,
+    roi_mode: RoiMode,
+    channel_map: dict[int, int],
+    point_event_duration_sec: float,
+) -> FileImportStatus:
+    """Copy raw files and convert one acquisition into AcqStore runtime on dst."""
+    status = _base_status(source, rel_tif)
+    try:
+        _fill_roi_and_analysis_plan(
+            source,
+            rel_tif,
+            status,
+            roi_mode=roi_mode,
+            channel_map=channel_map,
+        )
+        if status.errors:
+            return status
+
+        _copy_raw_pair(source, destination, rel_tif, status)
+        if status.errors:
+            return status
+
+        _convert_and_save(
+            source,
+            destination,
+            rel_tif,
+            status,
+            channel_map=channel_map,
+            point_event_duration_sec=point_event_duration_sec,
+        )
+    except Exception as exc:
+        status.errors.append(str(exc))
+    return status
+
+
+def _base_status(source: Path, rel_tif: str) -> FileImportStatus:
+    """Create a status object with artifact presence flags."""
+    return FileImportStatus(
+        rel_tif=rel_tif,
+        has_txt=source_txt_path(source, rel_tif).is_file(),
+        has_stem_json=v1_read.stem_json_path(source, rel_tif).is_file(),
+        has_flow_json=v1_read.flow_analysis_json_path(source, rel_tif).is_file(),
+        has_flow_csv=v1_read.flow_analysis_csv_path(source, rel_tif).is_file(),
+    )
+
+
+def _fill_roi_and_analysis_plan(
+    source: Path,
+    rel_tif: str,
+    status: FileImportStatus,
+    *,
+    roi_mode: RoiMode,
+    channel_map: dict[int, int],
+) -> None:
+    """Populate ROI selection and planned velocity/event flags on ``status``."""
+    if not status.has_stem_json:
+        status.errors.append(f"Missing v1 stem JSON for {rel_tif}")
+        return
+
+    raw_rois = v1_read.load_rois_raw(source, rel_tif)
+    mapped = [map_v1_roi_to_rect(raw) for raw in raw_rois]
+    if not mapped:
+        status.errors.append(f"No v1 ROIs in stem JSON for {rel_tif}")
+        return
+
+    selected, skipped = select_roi_ids(mapped, roi_mode=roi_mode)
+    status.selected_roi_ids = selected
+    status.skipped_roi_ids = skipped
+
+    if not status.has_flow_csv or not status.has_flow_json:
+        status.warnings.append(
+            f"Missing flow-analysis for {rel_tif}; velocity/events will be skipped"
+        )
+        return
+
+    frame = v1_read.load_flow_analysis_csv(source, rel_tif)
+    if frame is None:
+        status.warnings.append(f"flow-analysis CSV missing for {rel_tif}; skip velocity")
+        return
+
+    try:
+        tables = map_flow_csv_to_radon_tables(
+            frame,
+            channel_map=channel_map,
+            source_label=str(v1_read.flow_analysis_csv_path(source, rel_tif)),
+        )
+    except ValueError as exc:
+        status.warnings.append(f"Velocity map issue for {rel_tif}: {exc}")
+        return
+
+    selected_set = set(selected)
+    velocity_keys = [
+        key for key in tables if int(key[1]) in selected_set
+    ]
+    status.imported_velocity = bool(velocity_keys)
+    if not velocity_keys:
+        status.warnings.append(
+            f"No velocity rows for selected ROI(s) {selected} in {rel_tif}"
+        )
+
+    events_by_roi = v1_read.load_velocity_events(source, rel_tif) or {}
+    event_count = 0
+    for roi_id in selected:
+        event_count += len(events_by_roi.get(roi_id, []))
+    status.event_count = event_count
+    status.imported_events = event_count > 0 and status.imported_velocity
+    if event_count and not status.imported_velocity:
+        status.warnings.append(
+            f"Events present for {rel_tif} but velocity missing; events will be skipped"
+        )
+
+
+def _copy_raw_pair(
+    source: Path,
+    destination: Path,
+    rel_tif: str,
+    status: FileImportStatus,
+) -> None:
+    """Copy TIFF and optional sibling TXT into the destination tree."""
+    src_tif = source_tif_path(source, rel_tif)
+    dst_tif = destination_tif_path(destination, rel_tif)
+    if not src_tif.is_file():
+        status.errors.append(f"Missing source TIFF: {src_tif}")
+        return
+
+    dst_tif.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src_tif, dst_tif)
+
+    src_txt = source_txt_path(source, rel_tif)
+    if src_txt.is_file():
+        shutil.copy2(src_txt, dst_tif.with_suffix(".txt"))
+    else:
+        status.warnings.append(f"Missing sibling Olympus txt for {rel_tif}")
+
+    status.copied = True
+
+
+def _convert_and_save(
+    source: Path,
+    destination: Path,
+    rel_tif: str,
+    status: FileImportStatus,
+    *,
+    channel_map: dict[int, int],
+    point_event_duration_sec: float,
+) -> None:
+    """Build AcqStore runtime state on the destination TIFF and save."""
+    from acqstore.acq_image.acq_image import AcqImage
+    from acqstore.acq_image.analysis.event_analysis.event_analysis import (
+        EventAnalysis,
+        EventType,
+    )
+    from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import (
+        RadonVelocityAnalysis,
+    )
+
+    dst_tif = destination_tif_path(destination, rel_tif)
+    experiment_metadata = v1_read.load_experiment_metadata(source, rel_tif)
+    accepted = v1_read.load_file_accepted(source, rel_tif)
+    if accepted is None:
+        status.warnings.append(
+            f"No flow-analysis accepted flag for {rel_tif}; defaulting accepted=True"
+        )
+        accepted = True
+
+    raw_rois = v1_read.load_rois_raw(source, rel_tif)
+    mapped_by_id = {
+        int(item["roi_id"]): item
+        for item in (map_v1_roi_to_rect(raw) for raw in raw_rois)
+    }
+    selected_rois = [
+        mapped_by_id[roi_id]
+        for roi_id in status.selected_roi_ids
+        if roi_id in mapped_by_id
+    ]
+    if not selected_rois:
+        status.errors.append(f"Selected ROI(s) missing after remap for {rel_tif}")
+        return
+
+    acq_image = AcqImage(
+        str(dst_tif),
+        load_images=False,
+        load_analysis_csv=False,
+    )
+    if experiment_metadata:
+        acq_image.apply_metadata_patch("experiment_metadata", experiment_metadata)
+    acq_image._accept = bool(accepted)
+
+    acq_image.rois.from_list(
+        [rect_roi_sidecar_dict(item) for item in selected_rois]
+    )
+
+    # Clear any empty analysis set and import velocity for selected ROIs.
+    for existing in list(acq_image.analysis_set.as_list()):
+        acq_image.analysis_set.remove(existing.key)
+
+    velocity_imported = False
+    meta_by_roi = v1_read.load_flow_analysis_metadata(source, rel_tif)
+    frame = v1_read.load_flow_analysis_csv(source, rel_tif)
+    if meta_by_roi is not None and frame is not None:
+        try:
+            tables = map_flow_csv_to_radon_tables(
+                frame,
+                channel_map=channel_map,
+                source_label=str(v1_read.flow_analysis_csv_path(source, rel_tif)),
+            )
+        except ValueError as exc:
+            status.warnings.append(f"Skip velocity for {rel_tif}: {exc}")
+            tables = {}
+
+        selected_set = set(status.selected_roi_ids)
+        for (channel, roi_id), table in sorted(tables.items()):
+            if int(roi_id) not in selected_set:
+                continue
+            if roi_id not in meta_by_roi:
+                status.warnings.append(
+                    f"Skip velocity roi_id={roi_id}: missing analysis_metadata"
+                )
+                continue
+            meta = meta_by_roi[roi_id]
+            if "window_size" not in meta or "analyzed_at" not in meta:
+                status.warnings.append(
+                    f"Skip velocity roi_id={roi_id}: incomplete analysis_metadata"
+                )
+                continue
+            analysis = acq_image.analysis_set.create(
+                RadonVelocityAnalysis.analysis_name,
+                channel=int(channel),
+                roi_id=int(roi_id),
+                detection_params={"window_width": int(meta["window_size"])},
+            )
+            analysis.result.table = table
+            analysis.result.summary = velocity_summary_from_table(
+                table,
+                analyzed_at=str(meta["analyzed_at"]),
+                analysis_version=int(RadonVelocityAnalysis.analysis_version or 1),
+            )
+            analysis.set_dirty()
+            velocity_imported = True
+    else:
+        status.warnings.append(f"Skip velocity for {rel_tif}: missing flow-analysis")
+
+    status.imported_velocity = velocity_imported
+
+    event_total = 0
+    events_by_roi = v1_read.load_velocity_events(source, rel_tif) or {}
+    for roi_id in status.selected_roi_ids:
+        raw_events = events_by_roi.get(int(roi_id), [])
+        if not raw_events:
+            continue
+        # Prefer channel 0 parent; fall back to any radon_velocity for this ROI.
+        parent = acq_image.analysis_set.find_analysis(
+            RadonVelocityAnalysis,
+            channel=0,
+            roi_id=int(roi_id),
+        )
+        if parent is None:
+            for candidate in acq_image.analysis_set.as_list():
+                if (
+                    candidate.key.analysis_name == RadonVelocityAnalysis.analysis_name
+                    and int(candidate.key.roi_id) == int(roi_id)
+                ):
+                    parent = candidate
+                    break
+        if parent is None:
+            status.warnings.append(
+                f"Skip events for roi_id={roi_id}: no radon_velocity parent"
+            )
+            continue
+        plot_data = parent.get_plot_data()
+        if plot_data is None:
+            status.warnings.append(
+                f"Skip events for roi_id={roi_id}: radon_velocity has no plot data"
+            )
+            continue
+
+        event_analysis = acq_image.analysis_set.create(
+            EventAnalysis.analysis_name,
+            channel=int(parent.key.channel),
+            roi_id=int(roi_id),
+        )
+        assert isinstance(event_analysis, EventAnalysis)
+
+        for raw_event in raw_events:
+            try:
+                x0, x1 = map_v1_event_to_x_interval(
+                    raw_event,
+                    point_event_duration_sec=point_event_duration_sec,
+                )
+                event_type = EventType(map_v1_event_type(raw_event.get("event_type")))
+            except ValueError as exc:
+                status.warnings.append(f"Skip one event on roi_id={roi_id}: {exc}")
+                continue
+            event_analysis.add_event(
+                x0,
+                x1,
+                plot_data=plot_data,
+                event_type=event_type,
+            )
+            event_total += 1
+
+    status.event_count = event_total
+    status.imported_events = event_total > 0
+
+    acq_image.analysis_set.set_dirty()
+    acq_image.save()
+    status.saved = True
+
+
+def _print_report(report: KymflowV1ImportReport) -> None:
+    """Print a concise CLI summary of an import report."""
+    for line in report.summary_lines():
+        print(line)
+    for item in report.files:
+        flag = "OK" if not item.errors else "ERR"
+        print(
+            f"  [{flag}] {item.rel_tif} "
+            f"rois={item.selected_roi_ids} skip_rois={item.skipped_roi_ids} "
+            f"velocity={item.imported_velocity} events={item.event_count} "
+            f"saved={item.saved}"
+        )
+        for warning in item.warnings:
+            print(f"    warn: {warning}")
+        for error in item.errors:
+            print(f"    error: {error}")
+
+
+if __name__ == "__main__":
+    # Dev runner: hard-coded Declan v1 source; auto timestamped destination.
+    SRC = Path(
+        "/Users/cudmore/data/declan-manuscript-2026/data/stall-analysis/declan-stall-v1"
+    )
+    DRY_RUN = False
+
+    result = import_kymflow_v1_folder(
+        SRC,
+        destination_dir=None,
+        dry_run=DRY_RUN,
+        roi_mode="first",
+    )
+    _print_report(result)
