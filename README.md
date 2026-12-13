@@ -3,13 +3,16 @@
 [![Tests](https://github.com/mapmanager/acqstore/actions/workflows/tests.yml/badge.svg)](https://github.com/mapmanager/acqstore/actions/workflows/tests.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL%203.0-blue.svg)](LICENSE)
 
-AcqStore is a Python package for **acquisition-backed microscopy files**:
-discovery, loading, ROI models, metadata, and quantitative analysis of line-scan
-kymographs.
+AcqStore is a Python package for **microscopy file**: loading and quantitative analysis.
+
+AcqStore's modular design allows new file loaders, analysis, and export to be easily extended.
+
+Current file loaders include TIFF, Olympus/Evident OIR, Zeiss CZI, Nikon ND2, NWB, and OME-Zarr.
+
+Current analysis includes line-scan kymograph analysis for blood-flow velocity (Radon), vessel diameter, heart rate, flow events, and sum intensity.
 
 One example GUI that uses AcqStore is
-[CloudScope](https://mapmanager.github.io/cloudscope/). AcqStore does not depend
-on NiceGUI, NiceWidgets, or that application.
+[CloudScope](https://mapmanager.github.io/cloudscope/).
 
 ## Install (development)
 
