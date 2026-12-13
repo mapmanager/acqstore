@@ -1303,6 +1303,7 @@ class AcqImage:
             'parent': parent,
             'grandparent': grandparent,
             'condition': self._experimental_metadata.condition,
+            'treatment': self._experimental_metadata.treatment,
             'genotype': self._experimental_metadata.genotype,
             'loaded': '✅' if self.is_fully_loaded else '',
             'reference_image': '✅' if self._images.has_reference_image else '',

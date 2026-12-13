@@ -252,6 +252,7 @@ ACQ_FILE_LIST_SCHEMA = SchemaDefinition(
             name='reference_image',
             display_name='Reference Image',
             value_type=ValueType.STR,
+            visible=False,  # do not show path in the table
             description='Reference image available.',
             default_value='',
             group='Image',
@@ -260,6 +261,7 @@ ACQ_FILE_LIST_SCHEMA = SchemaDefinition(
             name='file_size',
             display_name='File Size',
             value_type=ValueType.STR,
+            visible=False,  # do not show path in the table
             description='File size on disk.',
             default_value='',
             group='File',
@@ -268,6 +270,7 @@ ACQ_FILE_LIST_SCHEMA = SchemaDefinition(
             name='parent',
             display_name='Parent',
             value_type=ValueType.STR,
+            visible=False,  # do not show path in the table
             description='Immediate parent folder name.',
             default_value='',
             group='File',
@@ -276,6 +279,7 @@ ACQ_FILE_LIST_SCHEMA = SchemaDefinition(
             name='grandparent',
             display_name='Grandparent',
             value_type=ValueType.STR,
+            visible=False,  # do not show path in the table
             description='Grandparent folder name.',
             default_value='',
             group='File',
@@ -286,7 +290,16 @@ ACQ_FILE_LIST_SCHEMA = SchemaDefinition(
             value_type=ValueType.STR,
             description='Experimental condition or treatment.',
             default_value='',
-            visible=False,
+            visible=True,
+            group='Experiment',
+        ),
+        FieldSchema(
+            name='treatment',
+            display_name='Treatment',
+            value_type=ValueType.STR,
+            description='Treatment applied.',
+            default_value='',
+            visible=True,
             group='Experiment',
         ),
         FieldSchema(
@@ -303,6 +316,7 @@ ACQ_FILE_LIST_SCHEMA = SchemaDefinition(
             display_name='Channels',
             value_type=ValueType.INT,
             description='Number of image channels.',
+            visible=False,
             group='Image',
         ),
         FieldSchema(

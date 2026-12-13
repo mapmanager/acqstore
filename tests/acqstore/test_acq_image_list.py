@@ -51,6 +51,7 @@ class _FakeAcqImage:
             'parent': parent,
             'grandparent': grandparent,
             'condition': '',
+            'treatment': '',
             'genotype': '',
             'num_channels': 1,
             'dims': '',

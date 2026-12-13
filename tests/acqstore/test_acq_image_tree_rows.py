@@ -68,9 +68,16 @@ class _FakeRois:
 class _FakeMetadata:
     """Small metadata-section test double for schema-row generation."""
 
-    def __init__(self, *, genotype: str = 'wt', condition: str = '') -> None:
+    def __init__(
+        self,
+        *,
+        genotype: str = 'wt',
+        condition: str = '',
+        treatment: str = '',
+    ) -> None:
         self.genotype = genotype
         self.condition = condition
+        self.treatment = treatment
 
     def is_dirty(self) -> bool:
         """Return clean state for tests."""
