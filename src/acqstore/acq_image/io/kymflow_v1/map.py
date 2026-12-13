@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-import math
 from datetime import datetime
 from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
 
+from acqstore.acq_image.analysis.velocity_analysis.radon_core import (
+    velocity_summary_from_array,
+)
 from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import (
     KYMFLOW_V1_VELOCITY_SOURCE,
     VELOCITY_SOURCE_SUMMARY_KEY,
@@ -228,26 +230,13 @@ def velocity_summary_from_table(
         Summary dictionary including date/time, version, and velocity stats.
     """
     analysis_date, analysis_time = parse_analyzed_at_to_summary_fields(analyzed_at)
-    velocity = table["velocity"].to_numpy(dtype=float)
-    finite = velocity[np.isfinite(velocity)]
-    if finite.size:
-        mean = float(np.nanmean(finite))
-        median = float(np.nanmedian(finite))
-        std = float(np.nanstd(finite))
-        cv = float(std / mean) if mean != 0.0 and math.isfinite(mean) else float("nan")
-    else:
-        mean = float("nan")
-        median = float("nan")
-        cv = float("nan")
+    summary = velocity_summary_from_array(table["velocity"].to_numpy(dtype=float))
     return {
         "analysis_date": analysis_date,
         "analysis_time": analysis_time,
         "analysis_version": analysis_version,
         VELOCITY_SOURCE_SUMMARY_KEY: KYMFLOW_V1_VELOCITY_SOURCE,
-        "num_windows": int(len(table)),
-        "velocity_mean": mean,
-        "velocity_median": median,
-        "velocity_cv": cv,
+        **summary,
     }
 
 

@@ -137,6 +137,24 @@ class RadonVelocityAnalysis(BaseAnalysis):
             category="Velocity",
             visible=True,
         ),
+        AnalysisTableColumn(
+            name="velocity_n_valid",
+            axis_label="Velocity valid windows",
+            category="Velocity",
+            visible=True,
+        ),
+        AnalysisTableColumn(
+            name="velocity_n_missing",
+            axis_label="Velocity missing windows",
+            category="Velocity",
+            visible=True,
+        ),
+        AnalysisTableColumn(
+            name="velocity_valid_frac",
+            axis_label="Velocity valid fraction",
+            category="Velocity",
+            visible=True,
+        ),
     )
     exclusive_group = "primary_kymograph"
     detection_params_model: ClassVar[type[BaseModel]] = RadonVelocityDetectionParams

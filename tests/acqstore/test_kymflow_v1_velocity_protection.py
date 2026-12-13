@@ -85,6 +85,34 @@ def test_velocity_summary_from_table_sets_kymflow_marker() -> None:
     )
     assert summary[VELOCITY_SOURCE_SUMMARY_KEY] == KYMFLOW_V1_VELOCITY_SOURCE
     assert summary["analysis_version"] == 1
+    assert summary["num_windows"] == 2
+    assert summary["velocity_n_valid"] == 2
+    assert summary["velocity_n_missing"] == 0
+    assert summary["velocity_valid_frac"] == pytest.approx(1.0)
+    assert summary["velocity_mean"] == pytest.approx(1.5)
+
+
+def test_velocity_summary_from_table_does_not_blank_imported_velocity() -> None:
+    """Import must keep the mapped velocity column and still refresh summary."""
+    table = pd.DataFrame(
+        {
+            "time_s": [0.0, 0.1, 0.2],
+            "time_index": [0.0, 1.0, 2.0],
+            "theta_deg": [np.nan, np.nan, np.nan],
+            "velocity": [1.0, np.nan, 1e7],
+        }
+    )
+    original = table["velocity"].to_numpy(dtype=float).copy()
+    summary = velocity_summary_from_table(
+        table,
+        analyzed_at="2026-01-01T12:00:00",
+        analysis_version=1,
+    )
+    np.testing.assert_array_equal(table["velocity"].to_numpy(dtype=float), original)
+    assert summary["num_windows"] == 3
+    assert summary["velocity_n_valid"] == 2
+    assert summary["velocity_n_missing"] == 1
+    assert summary["velocity_mean"] == pytest.approx((1.0 + 1e7) / 2)
 
 
 def test_remove_refuses_kymflow_v1_velocity_without_force() -> None:

@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
 from acqstore.acq_image.analysis.velocity_analysis.radon_core import (
     RADON_VELOCITY_COLUMNS,
+    VELOCITY_ABS_MAX,
     RadonVelocityCancelled,
+    blank_velocity,
     run_radon_velocity,
+    theta_to_velocity,
+    velocity_summary_from_array,
 )
 
 
@@ -33,8 +39,13 @@ def test_run_radon_velocity_single_process_returns_expected_columns() -> None:
 
     assert tuple(result.table.columns) == RADON_VELOCITY_COLUMNS
     assert len(result.table) > 0
-    # assert result.summary["window_width"] == 16
     assert result.summary["num_windows"] == len(result.table)
+    assert result.summary["velocity_n_valid"] + result.summary["velocity_n_missing"] == (
+        result.summary["num_windows"]
+    )
+    assert result.summary["velocity_valid_frac"] == pytest.approx(
+        result.summary["velocity_n_valid"] / result.summary["num_windows"]
+    )
 
 
 def test_run_radon_velocity_reports_progress() -> None:
@@ -51,6 +62,47 @@ def test_run_radon_velocity_reports_progress() -> None:
 
     assert seen
     assert seen[-1][0] == pytest.approx(1.0)
+
+
+def test_blank_velocity_nans_nonfinite_and_huge_keeps_zero() -> None:
+    """Native blanking must keep zeros and all rows."""
+    values = np.array([0.0, 1.0, np.inf, -np.inf, np.nan, VELOCITY_ABS_MAX + 1.0, -VELOCITY_ABS_MAX - 1.0])
+    blanked = blank_velocity(values)
+    assert len(blanked) == len(values)
+    assert blanked[0] == 0.0
+    assert blanked[1] == 1.0
+    assert np.all(np.isnan(blanked[2:]))
+
+
+def test_theta_to_velocity_blanks_singular_and_huge_speeds() -> None:
+    """θ=0 is non-finite; tiny θ yields |v| above the cap; θ=90 is near zero."""
+    theta = np.array([45.0, 0.0, 1e-8, 90.0], dtype=np.float64)
+    velocity = theta_to_velocity(theta, step_time=1.0, step_space=1.0)
+    assert velocity[0] == pytest.approx(1.0)
+    assert np.isnan(velocity[1])
+    assert np.isnan(velocity[2])
+    assert velocity[3] == pytest.approx(0.0, abs=1e-12)
+
+
+def test_velocity_summary_from_array_counts_and_guards_zero_mean() -> None:
+    """Summary stats must skip NaNs and guard CV when mean is zero."""
+    summary = velocity_summary_from_array(np.array([1.0, np.nan, 3.0]))
+    assert summary["num_windows"] == 3
+    assert summary["velocity_n_valid"] == 2
+    assert summary["velocity_n_missing"] == 1
+    assert summary["velocity_valid_frac"] == pytest.approx(2 / 3)
+    assert summary["velocity_mean"] == pytest.approx(2.0)
+    assert summary["velocity_median"] == pytest.approx(2.0)
+
+    zero_mean = velocity_summary_from_array(np.array([-1.0, 1.0]))
+    assert zero_mean["velocity_mean"] == pytest.approx(0.0)
+    assert math.isnan(zero_mean["velocity_cv"])
+
+    empty = velocity_summary_from_array(np.array([], dtype=float))
+    assert empty["num_windows"] == 0
+    assert empty["velocity_n_valid"] == 0
+    assert empty["velocity_valid_frac"] == 0.0
+    assert math.isnan(empty["velocity_mean"])
 
 
 def test_run_radon_velocity_cancels() -> None:

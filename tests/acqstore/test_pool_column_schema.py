@@ -100,6 +100,9 @@ def test_heart_rate_summary_column_schema_primary_visibility() -> None:
     assert velocity["hr_segments_median_bpm"].visible is False
     assert velocity["hr_analysis_date"].visible is False
     assert velocity["velocity_mean"].category == "Velocity"
+    assert velocity["velocity_n_valid"].visible is True
+    assert velocity["velocity_n_missing"].visible is True
+    assert velocity["velocity_valid_frac"].visible is True
     assert velocity["event_num_events"].category == "Event"
     assert velocity["genotype"].category == "Metadata"
 

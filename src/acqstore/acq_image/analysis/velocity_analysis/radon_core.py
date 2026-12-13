@@ -8,10 +8,7 @@ used from scripts, tests, GUI workers, and future batch runners.
 from __future__ import annotations
 
 import math
-import multiprocessing as mp
 import os
-import queue
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from multiprocessing.pool import Pool
@@ -27,6 +24,10 @@ RADON_VELOCITY_COLUMNS: tuple[str, ...] = (
     "theta_deg",
     "velocity",
 )
+
+# Native Radon only: finite-but-absurd speeds (near-singular tan) become NaN.
+# Kymflow v1 import does not apply this cap to the imported velocity column.
+VELOCITY_ABS_MAX = 1e6
 
 
 class RadonVelocityCancelled(RuntimeError):
@@ -242,8 +243,62 @@ def theta_to_velocity(
     tangent = np.tan(theta_rad)
     with np.errstate(divide="ignore", invalid="ignore"):
         velocity = (step_space / step_time) / tangent
-    velocity[~np.isfinite(velocity)] = np.nan
-    return velocity.astype(np.float64, copy=False)
+    return blank_velocity(velocity)
+
+
+def blank_velocity(velocity: np.ndarray) -> np.ndarray:
+    """Return a copy of ``velocity`` with non-finite and huge values as NaN.
+
+    Rows are never dropped. Values with absolute magnitude greater than
+    :data:`VELOCITY_ABS_MAX` are treated as invalid. Zero is kept when finite.
+
+    Args:
+        velocity: Velocity samples for one Radon table.
+
+    Returns:
+        Float64 array the same length as ``velocity``.
+    """
+    out = np.asarray(velocity, dtype=np.float64).copy()
+    out[~np.isfinite(out)] = np.nan
+    out[np.abs(out) > VELOCITY_ABS_MAX] = np.nan
+    return out
+
+
+def velocity_summary_from_array(velocity: np.ndarray) -> dict[str, Any]:
+    """Build Radon summary stats from a velocity column (no blanking).
+
+    Mean, median, and CV use finite samples only. CV is NaN when the mean is
+    zero or non-finite. ``num_windows`` is the array length, including NaNs.
+
+    Args:
+        velocity: Per-window velocity samples.
+
+    Returns:
+        JSON-serializable summary keys for ``run_radon_velocity`` and import.
+    """
+    values = np.asarray(velocity, dtype=np.float64)
+    num_windows = int(values.size)
+    n_valid = int(np.sum(np.isfinite(values)))
+    n_missing = num_windows - n_valid
+    valid_frac = float(n_valid / num_windows) if num_windows else 0.0
+    if n_valid:
+        mean = float(np.nanmean(values))
+        median = float(np.nanmedian(values))
+        std = float(np.nanstd(values))
+        cv = float(std / mean) if mean != 0.0 and math.isfinite(mean) else float("nan")
+    else:
+        mean = float("nan")
+        median = float("nan")
+        cv = float("nan")
+    return {
+        "num_windows": num_windows,
+        "velocity_mean": mean,
+        "velocity_median": median,
+        "velocity_cv": cv,
+        "velocity_n_valid": n_valid,
+        "velocity_n_missing": n_missing,
+        "velocity_valid_frac": valid_frac,
+    }
 
 
 def run_radon_velocity(
@@ -277,7 +332,6 @@ def run_radon_velocity(
         ValueError: If input validation fails.
         RadonVelocityCancelled: If cancellation is requested.
     """
-    start_time = time.time()
     if len(physical_units) != 2:
         raise ValueError("physical_units must be a (step_time, step_space) tuple")
     step_time = float(physical_units[0])
@@ -310,16 +364,7 @@ def run_radon_velocity(
         },
         columns=list(RADON_VELOCITY_COLUMNS),
     )
-    summary = {
-        # "window_width": int(window_width),  # not needed, stored in detection_params
-        "num_windows": int(len(table)),
-        "velocity_mean": float(np.nanmean(velocity)) if len(velocity) else float("nan"),
-        "velocity_median": float(np.nanmedian(velocity)) if len(velocity) else float("nan"),
-        "velocity_cv": float(np.nanstd(velocity)) / float(np.nanmean(velocity)) if len(velocity) else float("nan"),
-        # "elapsed_s": float(time.time() - start_time),  # time the algorithm took
-        # "use_multiprocessing": bool(use_multiprocessing),
-        # "processes": None if processes is None else int(processes),
-    }
+    summary = velocity_summary_from_array(velocity)
     return RadonVelocityCoreResult(
         summary=summary,
         table=table,
