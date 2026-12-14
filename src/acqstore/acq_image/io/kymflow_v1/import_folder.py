@@ -446,7 +446,7 @@ def _convert_and_save(
     )
     if experiment_metadata:
         acq_image.apply_metadata_patch("experiment_metadata", experiment_metadata)
-    acq_image._accept = bool(accepted)
+    acq_image._set_accept(bool(accepted), mark_dirty=False)
 
     acq_image.rois.from_list(
         [rect_roi_sidecar_dict(item) for item in selected_rois]

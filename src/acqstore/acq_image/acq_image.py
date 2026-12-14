@@ -384,6 +384,7 @@ class AcqImage:
         from .persistence import create_persistence_backend
 
         self._accept = True
+        self._accept_dirty = False
         self._is_memory_backed = is_memory_backed
         self._file_id = file_id or self.path
         self._display_name = display_name
@@ -442,12 +443,53 @@ class AcqImage:
         return self._display_name or Path(self.path).name
 
     @property
+    def accept(self) -> bool:
+        """Return whether this acquisition file is marked accepted.
+
+        Returns:
+            ``True`` when the file is accepted, otherwise ``False``.
+        """
+        return bool(self._accept)
+
+    def set_accept(self, value: bool) -> None:
+        """Set file acceptance and mark dirty when the value changes.
+
+        Same-value updates are no-ops and do not mark the file dirty (important
+        for GUI checkbox re-entrancy). Loaders and import paths should use
+        :meth:`_set_accept` with ``mark_dirty=False`` instead.
+
+        Args:
+            value: New acceptance flag.
+
+        Raises:
+            TypeError: If ``value`` is not a ``bool``.
+        """
+        if not isinstance(value, bool):
+            raise TypeError(f'accept must be bool, got {type(value).__name__}')
+        self._set_accept(value, mark_dirty=True)
+
+    def _set_accept(self, value: bool, *, mark_dirty: bool) -> None:
+        """Assign acceptance without or with dirty tracking.
+
+        Args:
+            value: New acceptance flag (coerced with ``bool``).
+            mark_dirty: When ``True``, mark accept dirty if the value changes.
+        """
+        new_value = bool(value)
+        if self._accept == new_value:
+            return
+        self._accept = new_value
+        if mark_dirty:
+            self._accept_dirty = True
+
+    @property
     def is_dirty(self) -> bool:
         """Return whether this file has unsaved changes."""
         dirty_sections = (
             self._rois.is_dirty()
             or self._acq_analysis_set.is_dirty()
             or getattr(self, '_image_contrast_dirty', False)
+            or getattr(self, '_accept_dirty', False)
             or self._experimental_metadata.is_dirty()
             or self._image_header_metadata.is_dirty()
         )
@@ -773,6 +815,7 @@ class AcqImage:
         self._rois.set_clean()
         self._acq_analysis_set.set_clean()
         self._image_contrast_dirty = False
+        self._accept_dirty = False
         for section in self.get_metadata_sections():
             section.set_clean()
 
@@ -853,7 +896,8 @@ class AcqImage:
         if exp_obj is not None and not isinstance(exp_obj, dict):
             raise ValueError("Sidecar field 'experiment_metadata' must be an object")
 
-        self._accept = bool(payload['accepted'])
+        self._set_accept(bool(payload['accepted']), mark_dirty=False)
+        self._accept_dirty = False
         self._rois.from_list(rois_obj)
         self._experimental_metadata = ExperimentMetadata.from_dict(exp_obj)
         self._apply_image_header_metadata_from_sidecar(payload['image_header_metadata'])
@@ -1311,7 +1355,7 @@ class AcqImage:
             'num_channels': self._images.num_channels,
             'dims': self._images.header.format_dims_display(),
             'num_rois': self.rois.num_rois,
-            'accept': self._accept,
+            'accept': self.accept,
         }
         values = {name: raw_values[name] for name in schema.field_names()}
         validate_values_for_schema(schema, values)

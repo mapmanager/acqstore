@@ -338,8 +338,11 @@ ACQ_FILE_LIST_SCHEMA = SchemaDefinition(
             name='accept',
             display_name='Accept',
             value_type=ValueType.BOOL,
-            editable=False,
-            description='Acceptance status of this file.',
+            editable=True,
+            description=(
+                'User acceptance flag for this file '
+                '(persisted as sidecar accepted).'
+            ),
             group='File',
         ),
     ),

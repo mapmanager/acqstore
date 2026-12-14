@@ -121,6 +121,7 @@ def _make_acq_image(path: Path, *, with_analysis: bool = True) -> AcqImage:
     acq_image._file_id = acq_image.path
     acq_image._display_name = None
     acq_image._accept = True
+    acq_image._accept_dirty = False
     acq_image._pixels = None
     acq_image._images = _FakeImages(num_channels=2, path=str(path.resolve()))
     acq_image._experimental_metadata = _FakeMetadata(genotype='wt', condition='control')
@@ -162,6 +163,7 @@ def test_acq_image_tree_rows_file_row_carries_schema_keys_with_values(tmp_path: 
         assert file_row[key] == value
     assert file_row['condition'] == 'control'
     assert file_row['dims'] == 'C:2 Y:100 X:200'
+    assert file_row['accept'] is True
     assert file_row[ACQ_TREE_ROW_ID_FIELD] == acq_image.file_id
     assert file_row[ACQ_TREE_ROW_TYPE_FIELD] == ACQ_TREE_ROW_TYPE_FILE
     assert file_row[ACQ_TREE_ANALYSIS_NAME_FIELD] is None
@@ -195,6 +197,8 @@ def test_acq_image_tree_rows_analysis_row_keys_match_contract(tmp_path: Path) ->
         if key in display_overloaded:
             continue
         assert analysis_row[key] is None
+    assert analysis_row['accept'] is None
+    assert analysis_row['saved'] is None
 
 
 def test_acq_image_tree_rows_analysis_row_id_is_stable_and_unique(tmp_path: Path) -> None:
