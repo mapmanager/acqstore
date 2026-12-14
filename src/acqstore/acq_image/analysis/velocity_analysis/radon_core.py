@@ -29,6 +29,10 @@ RADON_VELOCITY_COLUMNS: tuple[str, ...] = (
 # Kymflow v1 import does not apply this cap to the imported velocity column.
 VELOCITY_ABS_MAX = 1e6
 
+# µm/s -> mm/s. Matches kymflow ``(um_per_pixel / seconds_per_line) * tan / 1000``.
+# Assumes ``step_space`` is micrometers and ``step_time`` is seconds.
+VELOCITY_MM_PER_UM = 1.0 / 1000.0
+
 
 class RadonVelocityCancelled(RuntimeError):
     """Raised when Radon velocity analysis is cancelled."""
@@ -229,21 +233,26 @@ def theta_to_velocity(
     step_time: float,
     step_space: float,
 ) -> np.ndarray:
-    """Convert Radon angles to velocity estimates.
+    """Convert Radon angles to velocity in mm/s.
+
+    The worker angle ``θ`` satisfies ``tan(θ) = Δspace_pixels / Δtime_pixels``.
+    Physical speed is therefore ``(step_space / step_time) * tan(θ)``. Dividing
+    by 1000 converts µm/s to mm/s when ``step_space`` is micrometers and
+    ``step_time`` is seconds.
 
     Args:
         theta_deg: Angle estimates in degrees.
-        step_time: Physical step along the time/line axis.
-        step_space: Physical step along the spatial axis.
+        step_time: Physical step along the time/line axis (seconds).
+        step_space: Physical step along the spatial axis (micrometers).
 
     Returns:
-        Velocity estimates in ``step_space / step_time`` units.
+        Velocity estimates in mm/s.
     """
     theta_rad = np.deg2rad(theta_deg.astype(np.float64, copy=False))
     tangent = np.tan(theta_rad)
     with np.errstate(divide="ignore", invalid="ignore"):
-        velocity = (step_space / step_time) / tangent
-    return blank_velocity(velocity)
+        velocity_um_s = (step_space / step_time) * tangent
+    return blank_velocity(velocity_um_s * VELOCITY_MM_PER_UM)
 
 
 def blank_velocity(velocity: np.ndarray) -> np.ndarray:
@@ -317,8 +326,9 @@ def run_radon_velocity(
         image: Two-dimensional ``(time, space)`` ROI image.
         window_width: Number of time samples per Radon window.
         physical_units: Tuple ``(step_time, step_space)`` aligned with image
-            axes. The result table ``time_s`` is computed from the window-center
-            time index and ``step_time``.
+            axes (seconds, micrometers). The result table ``time_s`` is
+            computed from the window-center time index and ``step_time``.
+            ``velocity`` is mm/s.
         progress_callback: Optional callback receiving ``(fraction, message)``.
         cancel_callback: Optional cancellation callback.
         use_multiprocessing: Whether to use multiprocessing for Radon windows.

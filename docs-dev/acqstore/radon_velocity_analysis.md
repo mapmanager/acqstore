@@ -40,14 +40,14 @@ The core algorithm does not import `acqstore`.
 Current parameter:
 
 ```text
-window_width: int, default=64, choices=(16, 64, 128)
+window_width: int, default=16, choices=(16, 64, 128)
 ```
 
 Script code should use:
 
 ```python
 params = RadonVelocityAnalysis.get_default_detection_params()
-params["window_width"] = 64
+params["window_width"] = 16
 RadonVelocityAnalysis.validate_detection_params(params)
 ```
 

@@ -60,7 +60,7 @@ class RadonVelocityDetectionParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     window_width: int = detection_field(
-        64,
+        16,
         description="Number of time samples per Radon analysis window.",
         display_name="Window Width",
         choices=(16, 64, 128),
@@ -89,7 +89,7 @@ class RadonVelocityAnalysis(BaseAnalysis):
                 "radon_velocity",
                 channel=0,
                 roi_id=1,
-                detection_params={"window_width": 64},
+                detection_params={"window_width": 16},
             ).key
             acq.analysis_set.run_analysis(key)
             plot = acq.analysis_set.get(key).get_plot_data()
@@ -122,12 +122,14 @@ class RadonVelocityAnalysis(BaseAnalysis):
         AnalysisTableColumn(
             name="velocity_mean",
             axis_label="Velocity mean",
+            unit="mm/s",
             category="Velocity",
             visible=True,
         ),
         AnalysisTableColumn(
             name="velocity_median",
             axis_label="Velocity median",
+            unit="mm/s",
             category="Velocity",
             visible=True,
         ),
@@ -174,7 +176,8 @@ class RadonVelocityAnalysis(BaseAnalysis):
         AnalysisTableColumn(
             name="velocity",
             description="Radon velocity.",
-            axis_label="Velocity",
+            unit="mm/s",
+            axis_label="Velocity (mm/s)",
         ),
     )
 
@@ -293,6 +296,6 @@ class RadonVelocityAnalysis(BaseAnalysis):
             x=tuple(float(value) for value in table["time_s"].tolist()),
             y=tuple(float(value) for value in table["velocity"].tolist()),
             x_label="Time (s)",
-            y_label="Velocity",
+            y_label="Velocity (mm/s)",
             series_name="Radon velocity",
         )

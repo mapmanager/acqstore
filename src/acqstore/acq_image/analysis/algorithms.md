@@ -243,19 +243,20 @@ projection and raises the variance. Search is coarse on integer degrees
 converted by
 
 ```text
-velocity = (step_space / step_time) / tan(θ)
+velocity_mm_s = (step_space / step_time) * tan(θ) / 1000
 ```
 
-with non-finite values stored as NaN. Windows advance by a quarter of their
-width (75% overlap). The public result is velocity at each window center,
-plus mean, median, and coefficient of variation.
+with non-finite values and `|v| > 1e6` stored as NaN. Zero is kept. Windows
+advance by a quarter of their width (75% overlap). The public result is
+velocity (mm/s) at each window center, plus mean, median, and coefficient of
+variation.
 
 - Measurement problem. Recover a signed speed time series from the angle of
   streaks in a `(time, space)` kymograph.
 - Estimator. Two-stage Radon search scored by projection variance, then
-  `v = (Δx/Δt) / tan(θ)` on windows that overlap by 75%.
+  `v = (Δx/Δt) * tan(θ) / 1000` (mm/s) on windows that overlap by 75%.
 - Engineering boundary. Numeric core on plain arrays; the wrapper serializes
-  only `window_width` (one of 16, 64, 128; default 64) and stores a
+  only `window_width` (one of 16, 64, 128; default 16) and stores a
   per-window table plus a scalar summary. Process count is a runtime option
   and is not part of the scientific record. A synthetic check of the angle
   conversion is recorded below and is not part of this distillate.
@@ -302,46 +303,43 @@ than about four steps.
 `theta_to_velocity` converts in `float64`:
 
 ```text
-velocity = (step_space / step_time) / tan(θ in radians)
+velocity_mm_s = (step_space / step_time) * tan(θ in radians) / 1000
 ```
 
-Results that are not finite become NaN. `step_time` and `step_space` must be
-positive. They come from `AnalysisDataProvider.get_image_physical_units` as
-`(step_time, step_space)`.
+Results that are not finite, or whose absolute value exceeds `1e6`, become
+NaN. Finite zero is kept. `step_time` and `step_space` must be positive.
+They come from `AnalysisDataProvider.get_image_physical_units` as
+`(step_time, step_space)` and are treated as seconds and micrometers.
 
 `θ` returned by the worker is the streak's angle from the time axis, in
-pixel coordinates: `tan(θ) = Δspace_pixels / Δtime_pixels`. Dividing by that
-tangent produces the reciprocal of the streak's pixel speed, scaled by
-`step_space / step_time`. The two agree at `±45°` and nowhere else in
-general. See the synthetic check.
+pixel coordinates: `tan(θ) = Δspace_pixels / Δtime_pixels`. Multiplying by
+that tangent is the streak speed in µm/s; `/ 1000` yields mm/s.
 
 Negative `tan(θ)` (`θ` in `(90°, 180°)`, and the small overshoot past `0°`
 or `180°` from the fine grid) yields a negative velocity.
 
 ### Synthetic check of the conversion
 
-Not a committed test. Ideal lines were drawn in a `(time, space)` array,
-`space = x0 + speed · time`, and passed through `radon_worker` and
-`theta_to_velocity` with `step_time = step_space = 1`.
+Not a committed test of the worker. Ideal lines were drawn in a
+`(time, space)` array, `space = x0 + speed · time`, and passed through
+`radon_worker`. The worker angle matches `atan(pixel speed)`. The stored
+table value is that speed in mm/s when `step_time` and `step_space` are
+seconds and micrometers.
 
-| Drawn pixel speed | `θ` (degrees) | Value the code stores | `tan(θ)` |
+With `step_time = step_space = 1`, `theta_to_velocity` stores
+`tan(θ) / 1000`:
+
+| Drawn pixel speed | `θ` (degrees) | Stored (`* tan / 1000`) | `tan(θ)` |
 | --- | --- | --- | --- |
-| 0 (stationary) | 0 | NaN | 0 |
-| 0.25 | 14.0 | 4.01 | 0.25 |
-| 0.5 | 26.5 | 2.01 | 0.50 |
-| 1 | 45.0 | 1.00 | 1.00 |
-| 1.5 | 56.25 | 0.67 | 1.50 |
-| 4 | 75.75 | 0.25 | 3.94 |
-| −0.5 | 153.5 | −2.01 | −0.50 |
-| −1 | 135.0 | −1.00 | −1.00 |
+| 0 (stationary) | 0 | 0 | 0 |
+| 0.25 | 14.0 | 0.00025 | 0.25 |
+| 1 | 45.0 | 0.001 | 1.00 |
+| 4 | 75.75 | ~0.00394 | 3.94 |
+| −1 | 135.0 | −0.001 | −1.00 |
+| (vertical) | 90 | NaN (`|v| > 1e6`) | huge |
 
-`θ` matches `atan(pixel speed)`. The stored magnitude matches
-`1 / pixel_speed`, and the sign matches the sign of the slope. A conversion
-that multiplies by `tan(θ)` instead of dividing reproduces the drawn speed,
-including 0 for a stationary line.
-
-This is a property of `theta_to_velocity` given the angle the worker
-returns. It is not a statement about a particular biological dataset.
+`θ=0` is stationary (speed 0). `θ→90°` is a fast/vertical streak and is
+blanked when the mm/s value exceeds `1e6`.
 
 ### Parameters
 
@@ -349,7 +347,7 @@ Public detection schema (`RadonVelocityAnalysis.detection_schema`):
 
 | Name | Type | Default | Choices | Serialized |
 | --- | --- | --- | --- | --- |
-| `window_width` | int | 64 | 16, 64, 128 | yes |
+| `window_width` | int | 16 | 16, 64, 128 | yes |
 
 `32` is rejected by `choices` even though the core would accept any positive
 width. The core truncates `int(0.25 * window_width)`; a width not divisible
@@ -384,14 +382,13 @@ Table columns, fixed by `RADON_VELOCITY_COLUMNS`:
 | `time_s` | Window-center time |
 | `time_index` | Window-center index along the time axis |
 | `theta_deg` | Winning angle, degrees |
-| `velocity` | `theta_to_velocity` of that angle |
+| `velocity` | `theta_to_velocity` of that angle, mm/s |
 
 `spread_matrix_fine` has shape `(n_windows, 17)` and dtype `float32`. The
 wrapper does not store it on `AnalysisResult`.
 
-Plot data: `x = time_s`, `y = velocity`. Collection v1 plot configs use bare
-axis labels (`xLabel: "Time"`, `yLabel: "Velocity"`); viewers append the time
-unit. The y label does not carry physical units.
+Plot data: `x = time_s`, `y = velocity`. Axis labels are `Time (s)` and
+`Velocity (mm/s)`.
 
 ### Engineering choices
 
@@ -413,8 +410,8 @@ unit. The y label does not carry physical units.
 
 ### Numerical behavior worth keeping
 
-- Stationary streaks become NaN, not 0, because `tan(0) = 0`. The same
-  division is what inverts non-45° speeds in the synthetic check.
+- Stationary streaks (`θ = 0`) store 0. Near-vertical streaks (`θ ≈ 90°`)
+  become NaN when `|v| > 1e6` mm/s.
 - `velocity_cv` does not guard a zero or non-finite mean. A zero mean yields
   an infinite CV. A negative mean yields a negative CV. Empty input never
   reaches this line: `n_windows <= 0` raises first.
@@ -425,20 +422,13 @@ unit. The y label does not carry physical units.
 - Physical scale is applied only after the angle search. The Radon angle is
   an angle in pixel space. A kymograph whose pixels are far from square in
   physical units still has its angle chosen on the pixel grid; only the
-  final multiply by `step_space / step_time` is physical. Combined with the
-  reciprocal conversion above, anisotropy is not corrected by resampling the
-  image before the transform.
+  final multiply by `step_space / step_time` is physical. Anisotropy is not
+  corrected by resampling the image before the transform.
 
 ### Docstring drift
 
 - `analyze_radon_windows` says "25 percent window overlap". The step is
   `0.25 * window_width`, so the overlap is 75%.
-- `theta_to_velocity` says the result is in `step_space / step_time` units.
-  That is the unit of the expression. It does not state that the magnitude
-  is `cot(θ)` times that scale. The synthetic check should be reflected if
-  the docstring is updated.
-- `get_plot_data` labels the y axis `"Velocity"` with no unit. The plot-data
-  contract says labels include units when known.
 
 ## Heart rate (`heart_rate`)
 
@@ -1195,8 +1185,6 @@ has been edited in source.
 | Location | Code | Docstring currently says |
 | --- | --- | --- |
 | `analyze_radon_windows` | Step is `0.25 * window_width` (75% overlap) | "25 percent window overlap" |
-| `theta_to_velocity` | `v = (Δx/Δt) / tan(θ)`, and a synthetic line of pixel speed `s` is stored as about `1/s` | Units are `step_space / step_time`; geometric meaning is not stated |
-| `RadonVelocityAnalysis.get_plot_data` | Y label is `"Velocity"` | Plot-data contract asks for units when known |
 | `estimate_heart_rate_global` Welch path | Long gaps are dropped by concatenating finite samples | Module overview mentions interpolation and band-pass only |
 | `normalize_heart_rate_detection_params` | Any `edge_margin_hz < 0` is auto | Schema text singles out `-1.0` |
 | `estimate_heart_rate_segment_series` | Each window also requires 256 finite samples | Documents the fraction gate only |

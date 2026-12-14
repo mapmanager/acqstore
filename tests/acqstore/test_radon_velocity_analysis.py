@@ -42,6 +42,7 @@ def test_radon_velocity_schema() -> None:
 
     assert len(schema) == 1
     assert schema[0].name == "window_width"
+    assert schema[0].default == 16
     assert schema[0].choices == (16, 64, 128)
 
 

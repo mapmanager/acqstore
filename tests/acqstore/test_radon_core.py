@@ -10,6 +10,7 @@ import pytest
 from acqstore.acq_image.analysis.velocity_analysis.radon_core import (
     RADON_VELOCITY_COLUMNS,
     VELOCITY_ABS_MAX,
+    VELOCITY_MM_PER_UM,
     RadonVelocityCancelled,
     blank_velocity,
     run_radon_velocity,
@@ -74,14 +75,21 @@ def test_blank_velocity_nans_nonfinite_and_huge_keeps_zero() -> None:
     assert np.all(np.isnan(blanked[2:]))
 
 
-def test_theta_to_velocity_blanks_singular_and_huge_speeds() -> None:
-    """θ=0 is non-finite; tiny θ yields |v| above the cap; θ=90 is near zero."""
-    theta = np.array([45.0, 0.0, 1e-8, 90.0], dtype=np.float64)
+def test_theta_to_velocity_uses_tan_and_mm_per_s() -> None:
+    """Streak speed is (Δx/Δt)*tan(θ) in mm/s; θ=0 is 0; θ=90 is blanked."""
+    theta = np.array([45.0, 0.0, 90.0], dtype=np.float64)
     velocity = theta_to_velocity(theta, step_time=1.0, step_space=1.0)
-    assert velocity[0] == pytest.approx(1.0)
-    assert np.isnan(velocity[1])
+    assert velocity[0] == pytest.approx(VELOCITY_MM_PER_UM)
+    assert velocity[1] == pytest.approx(0.0)
     assert np.isnan(velocity[2])
-    assert velocity[3] == pytest.approx(0.0, abs=1e-12)
+
+    # Same conversion as kymflow on this header: µm and seconds, then /1000.
+    kymflow_sample = theta_to_velocity(
+        np.array([65.25], dtype=np.float64),
+        step_time=0.0011339666666666667,
+        step_space=0.291,
+    )
+    assert kymflow_sample[0] == pytest.approx(0.5566546310339109)
 
 
 def test_velocity_summary_from_array_counts_and_guards_zero_mean() -> None:

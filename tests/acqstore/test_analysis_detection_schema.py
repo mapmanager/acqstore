@@ -43,7 +43,7 @@ def test_detection_schema_correctness_velocity() -> None:
             name="window_width",
             display_name="Window Width",
             value_type=DetectionValueType.INT,
-            default=64,
+            default=16,
             description="Number of time samples per Radon analysis window.",
             visible=True,
             editable=True,
@@ -56,7 +56,7 @@ def test_detection_schema_correctness_velocity() -> None:
 def test_defaults_velocity() -> None:
     """RadonVelocityAnalysis should set defaults when params missing."""
     analysis = RadonVelocityAnalysis(channel=0, roi_id=1)
-    assert analysis.detection_params == {"window_width": 64}
+    assert analysis.detection_params == {"window_width": 16}
 
 
 def test_defaults_diameter() -> None:
@@ -126,7 +126,7 @@ def test_get_detection_schema_dataframe_velocity() -> None:
     ):
         assert column in df.columns
     assert df.loc["window_width", "type"] == "int"
-    assert df.loc["window_width", "default"] == 64
+    assert df.loc["window_width", "default"] == 16
     assert df.loc["window_width", "choices"] == (16, 64, 128)
     assert df.loc["window_width", "category"] is None
 

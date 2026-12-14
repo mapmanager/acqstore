@@ -39,7 +39,7 @@ acq.analysis_set.create_and_run(
     RadonVelocityAnalysis,
     channel=channel,
     roi_id=roi_id,
-    detection_params={'window_width': 64},
+    detection_params={'window_width': 16},
     replace_existing=True,
     execution_options={'use_multiprocessing': False},
 )

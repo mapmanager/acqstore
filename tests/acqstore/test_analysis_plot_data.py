@@ -38,5 +38,5 @@ def test_radon_velocity_analysis_plot_data_uses_time_and_velocity_columns() -> N
     assert plot_data.x == (0.0, 1.0, 2.0)
     assert plot_data.y == (10.0, 11.0, 12.0)
     assert plot_data.x_label == "Time (s)"
-    assert plot_data.y_label == "Velocity"
+    assert plot_data.y_label == "Velocity (mm/s)"
     assert plot_data.series_name == "Radon velocity"
