@@ -105,7 +105,7 @@ class AcqAnalysisBatch:
                 except Exception as exc:  # pragma: no cover - defensive fallback
                     acq_image = self._files[index]
                     result = BatchFileResult(
-                        file_path=str(acq_image.path),
+                        file_path=str(acq_image.file_id),
                         analysis_name="unknown",
                         channel=-1,
                         roi_id=None,

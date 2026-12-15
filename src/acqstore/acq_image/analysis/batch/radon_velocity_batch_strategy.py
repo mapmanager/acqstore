@@ -127,6 +127,9 @@ class RadonVelocityBatchStrategy:
                 )
             context = AnalysisRunContext(cancel_callback=cancel_event.is_set)
             acq_image.analysis_set.run_analysis(analysis.key, context=context)
+            # Keep event/heart_rate (and any future depends_on children) aligned
+            # with the replaced parent velocity series.
+            acq_image.analysis_set.rerun_dependents_of(analysis.key, context=context)
         except AnalysisCancelled:
             return self._result(acq_image, target_roi_id, BatchFileOutcome.CANCELLED, "cancelled")
         except AnalysisExclusionError as exc:
@@ -173,7 +176,7 @@ class RadonVelocityBatchStrategy:
             Batch file result.
         """
         return BatchFileResult(
-            file_path=str(acq_image.path),
+            file_path=str(acq_image.file_id),
             analysis_name=self.analysis_name,
             channel=self._channel,
             roi_id=roi_id,

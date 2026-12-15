@@ -16,6 +16,8 @@ class AnalysisBatchKind(StrEnum):
 
     RADON_VELOCITY = "radon_velocity"
     DIAMETER = "diameter"
+    EVENT = "event"
+    HEART_RATE = "heart_rate"
 
 
 class BatchFileOutcome(StrEnum):
@@ -23,6 +25,7 @@ class BatchFileOutcome(StrEnum):
 
     OK = "ok"
     SKIPPED_MISSING_ROI = "skipped_missing_roi"
+    SKIPPED_MISSING_DEPENDENCY = "skipped_missing_dependency"
     SKIPPED_CONFLICT = "skipped_conflict"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -33,7 +36,9 @@ class BatchFileResult:
     """Lightweight per-file batch result.
 
     Args:
-        file_path: Source acquisition file path.
+        file_path: Stable acquisition file identifier (``AcqImage.file_id``).
+            Historically named ``file_path``; CloudScope event handlers treat
+            this value as ``file_id`` when refreshing the file tree.
         analysis_name: Analysis type name.
         channel: Channel index used for analysis.
         roi_id: ROI identifier used for analysis, or None when unavailable.

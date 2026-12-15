@@ -542,6 +542,42 @@ class AcqAnalysisSet:
         self.set_dirty()
         return result
 
+    def rerun_dependents_of(
+        self,
+        parent_key: AnalysisKey,
+        *,
+        context: AnalysisRunContext | None = None,
+    ) -> list[AnalysisKey]:
+        """Rerun analyses that declare ``parent_key.analysis_name`` in ``depends_on``.
+
+        Only analyses with the same ``(channel, roi_id)`` as ``parent_key`` are
+        considered. Missing parents yield an empty list (no error). Callers use
+        this after replacing or re-running a parent such as ``radon_velocity`` so
+        dependent summaries (for example ``event`` and ``heart_rate``) stay
+        aligned with the new parent plot data.
+
+        Args:
+            parent_key: Parent analysis identity that dependents reference.
+            context: Optional progress/cancellation context forwarded to each run.
+
+        Returns:
+            Keys of analyses that were re-run, in iteration order.
+        """
+        if self.get(parent_key) is None:
+            return []
+        rerun_keys: list[AnalysisKey] = []
+        for analysis in list(self._analyses.values()):
+            if (
+                analysis.key.channel != parent_key.channel
+                or analysis.key.roi_id != parent_key.roi_id
+            ):
+                continue
+            if parent_key.analysis_name not in analysis.depends_on:
+                continue
+            self.run_analysis(analysis.key, context=context)
+            rerun_keys.append(analysis.key)
+        return rerun_keys
+
     def delete_roi(self, roi_id: int, *, force: bool = False) -> int:
         """Delete analyses depending on one ROI.
 
@@ -695,6 +731,16 @@ class AcqAnalysisSet:
             analysis.result.table = None
         self._results_csv_loaded = False
         self.set_clean()
+
+    def mark_results_csv_unloaded(self) -> None:
+        """Mark lazy result tables as not fully loaded without clearing tables.
+
+        Call this after releasing a subset of tables (for example the parent
+        Radon velocity series after a dependent batch run) so
+        :meth:`results_csv_loaded` cannot report True while required tables are
+        missing on backends that do not use traditional CSV sidecar paths.
+        """
+        self._results_csv_loaded = False
 
     def load_all_results_dfs_from_csv(self, source_path: str | Path) -> None:
         """Load CSV tables for all analyses with matching sidecar files.

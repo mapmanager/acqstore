@@ -155,7 +155,11 @@ an ROI (`analyze_existing_roi` or `add_new_roi`), removes any previous
 analysis with that identity, creates the analysis, sets execution
 options, and runs it. It does not save the file. Per-file outcomes are
 `ok`, `skipped_missing_roi`, `skipped_conflict`, `failed`, and
-`cancelled`. Only Radon velocity and diameter have batch strategies.
+`cancelled`. Radon velocity and diameter have primary batch strategies.
+Event and heart-rate have dependent batch strategies that require an existing
+ROI and a parent ``radon_velocity`` with plot data; they never add ROIs.
+After a successful Radon batch file, ``AcqAnalysisSet.rerun_dependents_of``
+refreshes existing dependents for that ``(channel, roi_id)``.
 
 CloudScope-App is the GUI caller. Its analysis controller builds
 `AcqAnalysisBatch` with `max_parallel_files=1`, and it turns on the inner

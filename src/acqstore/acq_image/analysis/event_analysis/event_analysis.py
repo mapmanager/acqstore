@@ -10,8 +10,10 @@ Radon-specific table column names.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from bisect import bisect_left, bisect_right
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from itertools import groupby, pairwise
 from typing import Any, ClassVar
 
 import pandas as pd
@@ -667,6 +669,68 @@ class EventAnalysis(BaseAnalysis):
             context.report_progress(1.0, "Event analysis complete")
         return self.result
 
+    def detect_events(
+        self,
+        plot_data: AnalysisPlotData,
+        *,
+        min_change_mm_s: float,
+        min_nan_samples: int = 2,
+    ) -> list[AcqImageEvent]:
+        """Preview velocity events without modifying stored events or results.
+
+        Consecutive changes in absolute speed in the same direction form one
+        rise or fall. Plateaus and missing values break a trend. Turning points
+        belong to both adjacent trends. Gap endpoints are the first and last
+        missing samples. Statistics use the original signed velocity.
+
+        Args:
+            plot_data: Radon velocity in mm/s against time in seconds.
+            min_change_mm_s: Positive minimum total speed change per trend.
+            min_nan_samples: Minimum consecutive NaNs, at least two to span time.
+
+        Returns:
+            Chronological candidates with statistics and provisional IDs.
+            Pass selected candidates to add_events before other store edits.
+
+        Raises:
+            ValueError: For invalid thresholds, nonfinite
+                or nonincreasing times, or infinite velocities.
+        """
+        if isinstance(min_change_mm_s, bool) or not math.isfinite(min_change_mm_s) or min_change_mm_s <= 0:
+            raise ValueError("min_change_mm_s must be finite and positive")
+        if type(min_nan_samples) is not int or min_nan_samples < 2:
+            raise ValueError("min_nan_samples must be an integer >= 2")
+        times, velocity = plot_data.x, plot_data.y
+        if any(not math.isfinite(t) or (i and t <= times[i - 1]) for i, t in enumerate(times)):
+            raise ValueError("Radon times must be finite and strictly increasing")
+        if any(math.isinf(v) for v in velocity):
+            raise ValueError("Radon velocity must be finite or NaN")
+
+        candidates: list[AcqImageEvent] = []
+        next_id = max((event.id for event in self.get_events()), default=0) + 1
+        window = self.pre_post_win_sec
+        # Group adjacent sample pairs so a reversal shares its turning sample.
+        kinds = (_edge_type(a, b) for a, b in pairwise(velocity))
+        stop = 0
+        for kind, edges in groupby(kinds):
+            start = stop
+            stop += sum(1 for _ in edges)
+            if kind is None:
+                continue
+            if kind == EventType.NAN_GAP:
+                if stop - start + 1 < min_nan_samples:
+                    continue
+            elif abs(abs(velocity[stop]) - abs(velocity[start])) < min_change_mm_s:
+                continue
+            event = AcqImageEvent(next_id, times[start], times[stop], kind)
+            # Limit the three statistics scans to this event and its windows.
+            left = bisect_left(times, event.x0 - window)
+            right = bisect_right(times, event.x1 + window)
+            local = replace(plot_data, x=times[left:right], y=velocity[left:right])
+            candidates.append(event.with_stats(local, window))
+            next_id += 1
+        return candidates
+
     def add_event(
         self,
         x0: float,
@@ -992,6 +1056,17 @@ class EventAnalysis(BaseAnalysis):
         if plot_data is None:
             raise ValueError("Event analysis requires radon_velocity plot data")
         return plot_data
+
+
+def _edge_type(first: float, second: float) -> EventType | None:
+    """Classify the interval between two consecutive Radon estimates."""
+    if math.isnan(first) and math.isnan(second):
+        return EventType.NAN_GAP
+    if abs(second) > abs(first):
+        return EventType.RISE
+    if abs(second) < abs(first):
+        return EventType.FALL
+    return None
 
 
 def calculate_window_stats(

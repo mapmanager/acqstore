@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from acqstore.acq_image.analysis.event_analysis.event_analysis import (
     EventAnalysis,
     EventStats,
@@ -247,3 +249,56 @@ def test_summary_columns_and_values_include_nan_gap_events() -> None:
     assert values["user_events"] == 0
     assert values["fall_events"] == 0
     assert values["transient_events"] == 0
+
+
+def test_detect_events_previews_speed_changes_and_gaps() -> None:
+    """Threshold total change, preserve signed stats and leave curation intact."""
+    nan = float("nan")
+    data = AnalysisPlotData(
+        x=(10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0),
+        y=(-1.0, -2.0, -3.0, -1.0, -1.0, nan, nan, 5.0, nan, 9.0),
+        x_label="Time",
+        y_label="Velocity",
+    )
+    analysis = EventAnalysis(channel=0, roi_id=1)
+    manual = analysis.add_event(10.0, 11.0, plot_data=data, event_type=EventType.RISE)
+    events = analysis.detect_events(data, min_change_mm_s=2)
+    assert analysis.get_events() == [manual]
+    assert [(e.id, e.event_type, e.x0, e.x1) for e in events] == [
+        (2, EventType.RISE, 10, 12),
+        (3, EventType.FALL, 12, 13),
+        (4, EventType.NAN_GAP, 15, 16),
+    ]
+    assert events[0].event_stats.mean == -2
+    assert events[2].event_stats.n == 0
+    assert events[2].pre_win_stats.mean == -1
+    assert events[2].post_win_stats.mean == 5
+    assert not analysis.detect_events(data, min_change_mm_s=3, min_nan_samples=3)
+    analysis.add_events(events)
+    assert analysis.get_events() == [manual, *events]
+
+
+def test_detect_events_trace_boundaries() -> None:
+    """Gaps never bridge valid samples and plateaus split trends."""
+    nan = float("nan")
+    analysis = EventAnalysis(channel=0, roi_id=1)
+    data = AnalysisPlotData((1.0, 2.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0), (nan, nan, 1.0, 2.0, 2.0, 3.0, nan, nan), "t", "v")
+    events = analysis.detect_events(data, min_change_mm_s=2)
+    assert [(e.x0, e.x1) for e in events] == [(1, 2), (8, 9)]
+    for values in [(), (nan,), (1.0, 1.0)]:
+        trace = AnalysisPlotData(tuple(range(len(values))), values, "t", "v")
+        assert analysis.detect_events(trace, min_change_mm_s=1) == []
+
+
+def test_detect_events_invalid_input() -> None:
+    """Reject ambiguous coordinates and invalid settings."""
+    analysis = EventAnalysis(channel=0, roi_id=1)
+    data = AnalysisPlotData((1.0, 2.0), (1.0, 2.0), "t", "v")
+    for threshold in (0, -1, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="min_change"):
+            analysis.detect_events(data, min_change_mm_s=threshold)
+    with pytest.raises(ValueError, match="min_nan"):
+        analysis.detect_events(data, min_change_mm_s=1, min_nan_samples=1)
+    for times in [(2.0, 1.0), (1.0, 1.0), (1.0, float("nan"))]:
+        with pytest.raises(ValueError, match="Radon"):
+            analysis.detect_events(AnalysisPlotData(times, data.y, "t", "v"), min_change_mm_s=1)

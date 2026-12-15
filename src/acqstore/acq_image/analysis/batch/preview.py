@@ -8,8 +8,10 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from acqstore.acq_image.analysis.batch.dependent_on_radon import RADON_VELOCITY_ANALYSIS_NAME
 from acqstore.acq_image.analysis.batch.roi_mode import RoiBatchMode
 from acqstore.acq_image.analysis.batch.types import BatchFileOutcome
+from acqstore.acq_image.analysis.model import AnalysisKey
 from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import (
     KYMFLOW_V1_SKIP_MESSAGE,
     is_kymflow_v1_imported_velocity,
@@ -25,6 +27,7 @@ class BatchPreviewOutcome(StrEnum):
 
     PENDING = "pending"
     SKIPPED_MISSING_ROI = BatchFileOutcome.SKIPPED_MISSING_ROI.value
+    SKIPPED_MISSING_DEPENDENCY = BatchFileOutcome.SKIPPED_MISSING_DEPENDENCY.value
     SKIPPED_CONFLICT = BatchFileOutcome.SKIPPED_CONFLICT.value
 
 
@@ -114,6 +117,40 @@ def preview_batch_rows(
             roi_mode=mode,
             roi_id=roi_id,
             channel=int(channel),
+        )
+        for acq_image in acq_images
+    ]
+
+
+def preview_dependent_batch_rows(
+    acq_images: Sequence["AcqImage"],
+    *,
+    analysis_name: str,
+    roi_id: int | None,
+    channel: int,
+    parent_analysis_name: str = RADON_VELOCITY_ANALYSIS_NAME,
+) -> list[BatchPreviewRow]:
+    """Return planned outcomes for analyses that require a parent on an existing ROI.
+
+    Used for ``event`` and ``heart_rate`` batches. Never plans ``ADD_NEW_ROI``.
+
+    Args:
+        acq_images: Acquisition images to preview in execution order.
+        analysis_name: Dependent analysis name requested for the batch.
+        roi_id: Shared existing ROI id, or None when unset.
+        channel: Channel index requested for the batch.
+        parent_analysis_name: Required parent analysis name (default Radon velocity).
+
+    Returns:
+        Planned row for each acquisition image.
+    """
+    return [
+        _preview_dependent_one(
+            acq_image,
+            analysis_name=analysis_name,
+            roi_id=roi_id,
+            channel=int(channel),
+            parent_analysis_name=parent_analysis_name,
         )
         for acq_image in acq_images
     ]
@@ -251,6 +288,87 @@ def _skipped_missing_roi(
         roi_mode=roi_mode,
         roi_id=roi_id,
         outcome=BatchPreviewOutcome.SKIPPED_MISSING_ROI,
+        message=message,
+    )
+
+
+def _preview_dependent_one(
+    acq_image: "AcqImage",
+    *,
+    analysis_name: str,
+    roi_id: int | None,
+    channel: int,
+    parent_analysis_name: str,
+) -> BatchPreviewRow:
+    """Build one dependent-analysis preview row for an existing ROI."""
+    file_id = _file_id(acq_image)
+    file_name = Path(file_id).name
+    roi_mode = RoiBatchMode.ANALYZE_EXISTING_ROI
+    if roi_id is None:
+        return _skipped_missing_roi(
+            acq_image,
+            file_id=file_id,
+            file_name=file_name,
+            analysis_name=analysis_name,
+            roi_mode=roi_mode,
+            channel=channel,
+            roi_id=None,
+            message="no ROI id",
+        )
+
+    roi = acq_image.rois.get(int(roi_id))
+    if roi is None:
+        return _skipped_missing_roi(
+            acq_image,
+            file_id=file_id,
+            file_name=file_name,
+            analysis_name=analysis_name,
+            roi_mode=roi_mode,
+            channel=channel,
+            roi_id=int(roi_id),
+            message=f"ROI {roi_id} not in file",
+        )
+    if not isinstance(roi, RectROI):
+        return _skipped_missing_roi(
+            acq_image,
+            file_id=file_id,
+            file_name=file_name,
+            analysis_name=analysis_name,
+            roi_mode=roi_mode,
+            channel=channel,
+            roi_id=int(roi_id),
+            message=f"ROI {roi_id} is not rectangular",
+        )
+
+    # Presence only: lazy CSV tables may still be unloaded. Batch run loads
+    # tables before executing the dependent analysis.
+    parent = acq_image.analysis_set.get(
+        AnalysisKey(parent_analysis_name, int(channel), int(roi_id))
+    )
+    if parent is None:
+        return BatchPreviewRow(
+            file_id=file_id,
+            file_name=file_name,
+            analysis_name=analysis_name,
+            channel=channel,
+            roi_mode=roi_mode,
+            roi_id=int(roi_id),
+            outcome=BatchPreviewOutcome.SKIPPED_MISSING_DEPENDENCY,
+            message=f"requires {parent_analysis_name}",
+        )
+
+    existing = acq_image.analysis_set.get(
+        AnalysisKey(analysis_name, int(channel), int(roi_id))
+    )
+    message = f"will update existing {analysis_name}" if existing is not None else "will run"
+    return BatchPreviewRow(
+        file_id=file_id,
+        file_name=file_name,
+        analysis_name=analysis_name,
+        channel=channel,
+        roi_mode=roi_mode,
+        roi_id=int(roi_id),
+        outcome=BatchPreviewOutcome.PENDING,
         message=message,
     )
 

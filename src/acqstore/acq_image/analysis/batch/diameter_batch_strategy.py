@@ -160,7 +160,7 @@ class DiameterBatchStrategy:
             Batch file result.
         """
         return BatchFileResult(
-            file_path=str(acq_image.path),
+            file_path=str(acq_image.file_id),
             analysis_name=self.analysis_name,
             channel=self._channel,
             roi_id=roi_id,
