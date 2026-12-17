@@ -100,17 +100,34 @@ uv run ruff check src tests
 
 - Source or API changes: run focused tests, then the full suite when practical.
 - Formatting or lint-sensitive changes: run the relevant Ruff check.
-- New functionality and edge cases must have deterministic tests.
-- Do not weaken a meaningful test merely to make it pass. Determine whether the
-  implementation or the test expectation is wrong; if the API is wrong, warn and
-  fix the source.
+
+## Code requirements (all new and changed code)
+
+### Tests
+- Every new or changed function, method, and class has pytest unit tests in
+  `tests/acqstore/`.
+- Tests are deterministic: no network, no unseeded randomness. Prefer synthetic
+  data (`AcqImage.from_synthetic`, `from_array`). Tests needing local-only data
+  in `tests/acqstore/data/` must `skipif` when it is missing.
+- Tests assert intended behavior. Never weaken a test to make it pass; decide
+  whether the code or the expectation is wrong, and say which.
+- Run `uv run pytest` before reporting work done. Baseline: all pass, 8 skipped
+  (NWB without the `nwb` extra, local-only fixtures).
+
+### Docstrings and comments (Google style)
+- Module: docstring stating purpose and main entry points.
+- Classes, dataclasses, enums, Pydantic models, Protocols: docstring, with an
+  `Attributes:` section for fields; enum members documented.
+- Functions and methods (public and private): full type annotations, and a
+  docstring with `Args:`, `Returns:`, and `Raises:` (when applicable).
+  Generators use `Yields:`.
+- Inline comments for non-obvious code: algorithms, units and axis conventions,
+  index math, numerical tolerances, workarounds. Explain *why*, not *what*.
 
 ## Coding conventions
 
 - Keep changes small, direct, and maintainable.
 - Prefer KISS and DRY without speculative shared modules.
-- Use type annotations and Google-style docstrings (`Args`, `Returns`,
-  `Raises`) for public APIs.
 - Fail clearly on invalid input rather than silently guessing.
 - Preserve existing architecture and naming unless the task is a deliberate
   refactor.
@@ -139,6 +156,9 @@ Unless the task explicitly requires them, do not inspect or search:
 
 Do not treat old monorepo paths or archived development notes as current
 architecture when they conflict with the present repository.
+
+Roadmaps and notes in `tmp/` and `docs-dev/` are proposals, not sources of
+truth: verify against the code and form your own plan.
 
 ## Git discipline
 
