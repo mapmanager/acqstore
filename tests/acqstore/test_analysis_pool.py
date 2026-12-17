@@ -9,7 +9,7 @@ import pandas as pd
 from acqstore.acq_image.acq_analysis_set import AcqAnalysisSet
 from acqstore.acq_image.acq_image_list import AcqImageList
 from acqstore.acq_image.metadata import ExperimentMetadata
-from acqstore.acq_image.analysis.event_analysis.event_analysis import EventAnalysis, EventType
+from acqstore.acq_image.analysis.event_analysis.event_analysis import AcqImageEvent, EventAnalysis, EventType
 from acqstore.acq_image.analysis.heart_rate_analysis.heart_rate_analysis import HeartRateAnalysis
 from acqstore.acq_image.analysis.model import AnalysisPlotData
 from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import (
@@ -223,7 +223,7 @@ def test_velocity_analysis_pool_refreshes_one_row_from_summaries(tmp_path: Path)
     )
     event = EventAnalysis(channel=0, roi_id=1)
     event.add_event(0.0, 0.5, plot_data=plot_data, event_type=EventType.USER)
-    event.add_event(0.5, 2.0, plot_data=plot_data, event_type=EventType.RISE)
+    event.add_events([AcqImageEvent(2, 0.5, 2.0, EventType.RISE).with_stats(plot_data, 1.0)])
     event.result.summary["analysis_date"] = "260623"
     event.result.summary["analysis_time"] = "14:32:07.042"
     event.result.summary["analysis_version"] = event.analysis_version

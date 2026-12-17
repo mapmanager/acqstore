@@ -18,7 +18,7 @@ class EventBatchStrategy:
     """Run event analysis over files that already have Radon velocity results.
 
     Existing-ROI only. Never creates ROIs. Uses get-or-create so user events are
-    preserved while detection parameters are updated and stats are recalculated.
+    preserved while automatic events are replaced and stats are recalculated.
 
     Args:
         channel: Channel index used for every file.
@@ -50,7 +50,7 @@ class EventBatchStrategy:
 
     def process_file(
         self,
-        acq_image: "AcqImage",
+        acq_image: AcqImage,
         *,
         cancel_event: threading.Event,
     ) -> BatchFileResult:

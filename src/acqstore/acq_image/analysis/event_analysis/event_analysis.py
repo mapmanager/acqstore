@@ -13,13 +13,17 @@ import math
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from itertools import groupby, pairwise
 from typing import Any, ClassVar
 
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
-from acqstore.acq_image.analysis.data_provider import AnalysisDataProvider
+from acqstore.acq_image.analysis.data_provider import AcqImageAnalysisDataProvider, AnalysisDataProvider
+from acqstore.acq_image.analysis.event_analysis.change_detection import (
+    DEFAULT_MIN_NAN_GAP_SEC,
+    DEFAULT_REFRACTORY_SEC,
+    detect_changes,
+)
 from acqstore.acq_image.analysis.model import (
     RUN_SUMMARY_METADATA_KEYS,
     AnalysisPlotData,
@@ -291,7 +295,7 @@ class AcqImageEventStore:
             x1: Second x-coordinate.
             plot_data: Parent analysis x/y data used for stats.
             pre_post_win_sec: Pre/post window width in seconds.
-            event_type: Event category.
+            event_type: Only USER is allowed for manual additions.
             event_id: Optional caller-supplied id. When omitted, the store uses
                 the next integer id.
 
@@ -301,10 +305,12 @@ class AcqImageEventStore:
         Raises:
             ValueError: If the id already exists or coordinates are invalid.
         """
+        if event_type != EventType.USER:
+            raise ValueError("Only USER events can be added manually")
         new_id = self._next_id() if event_id is None else int(event_id)
         if new_id in self._events:
             raise ValueError(f"event id already exists: {new_id}")
-        event = AcqImageEvent(id=new_id, x0=float(x0), x1=float(x1), event_type=event_type)
+        event = AcqImageEvent(id=new_id, x0=float(x0), x1=float(x1), event_type=EventType.USER)
         event = event.with_stats(plot_data, pre_post_win_sec)
         self._events[event.id] = event
         return event
@@ -335,10 +341,9 @@ class AcqImageEventStore:
         Raises:
             KeyError: If the id is not present.
         """
-        try:
-            del self._events[int(event_id)]
-        except KeyError:
-            raise KeyError(f"event id not found: {event_id}") from None
+        if self.get_required(event_id).event_type != EventType.USER:
+            raise ValueError("Automatic events are read-only")
+        del self._events[int(event_id)]
 
     def update_event(
         self,
@@ -358,7 +363,7 @@ class AcqImageEventStore:
             pre_post_win_sec: Pre/post window width in seconds.
             x0: Replacement first coordinate, or None to keep current.
             x1: Replacement second coordinate, or None to keep current.
-            event_type: Replacement category, or None to keep current.
+            event_type: Only USER or None is allowed.
 
         Returns:
             Updated event.
@@ -368,11 +373,13 @@ class AcqImageEventStore:
         """
         eid = int(event_id)
         event = self.get_required(eid)
+        if event.event_type != EventType.USER or event_type not in (None, EventType.USER):
+            raise ValueError("Automatic events are read-only")
         updated = AcqImageEvent(
             id=event.id,
             x0=event.x0 if x0 is None else float(x0),
             x1=event.x1 if x1 is None else float(x1),
-            event_type=event.event_type if event_type is None else event_type,
+            event_type=EventType.USER,
         ).with_stats(plot_data, pre_post_win_sec)
         self._events[eid] = updated
         return updated
@@ -476,8 +483,47 @@ class EventDetectionParams(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    window_sec: float = detection_field(
+        0.2,
+        display_name="Averaging window",
+        unit="s",
+        gt=0,
+        allow_inf_nan=False,
+        description="Duration of each of the two adjacent velocity windows.",
+    )
+    min_change_mm_s: float = detection_field(
+        0.35,
+        display_name="Minimum velocity change",
+        unit="mm/s",
+        gt=0,
+        allow_inf_nan=False,
+        description="Minimum difference between means for two consecutive comparisons in the same direction.",
+    )
+    refractory_sec: float = detection_field(
+        DEFAULT_REFRACTORY_SEC,
+        display_name="Refractory period",
+        unit="s",
+        ge=0,
+        allow_inf_nan=False,
+        description="Minimum time from the end of a rise or fall to the next onset. Set to zero to disable.",
+    )
+    detect_nan_gaps: bool = detection_field(
+        True,
+        display_name="Detect NaN gaps",
+        description="Report runs of missing velocity estimates as separate events.",
+    )
+    min_nan_gap_sec: float = detection_field(
+        DEFAULT_MIN_NAN_GAP_SEC,
+        display_name="Minimum NaN gap duration",
+        unit="s",
+        gt=0,
+        allow_inf_nan=False,
+        description="Minimum time from the first to the last consecutive missing velocity estimate.",
+    )
     pre_post_win_sec: float = detection_field(
         DEFAULT_PRE_POST_WIN_SEC,
+        ge=0,
+        allow_inf_nan=False,
         description="Window width used before and after each event for derived statistics.",
         display_name="Pre/post window",
         unit="s",
@@ -623,6 +669,16 @@ class EventAnalysis(BaseAnalysis):
             raise ValueError("pre_post_win_sec must be >= 0")
         return value
 
+    @classmethod
+    def validate_detection_params(cls, params: dict[str, Any]) -> None:
+        """Check schema types and numeric limits before changing settings.
+
+        Args:
+            params: Complete or partial detection settings.
+        """
+        super().validate_detection_params(params)
+        EventDetectionParams.model_validate(params)
+
     def set_detection_params(self, detection_params: dict[str, object]) -> None:
         """Replace detection parameters and mark this analysis dirty.
 
@@ -633,7 +689,6 @@ class EventAnalysis(BaseAnalysis):
         self.validate_detection_params(detection_params)
         params.update(detection_params)
         self.detection_params = params
-        _ = self.pre_post_win_sec
         self.set_dirty()
 
     def run(
@@ -643,25 +698,70 @@ class EventAnalysis(BaseAnalysis):
         context: AnalysisRunContext | None = None,
         dependencies: dict[str, BaseAnalysis] | None = None,
     ) -> AnalysisResult:
-        """Recalculate event stats from the required parent analysis.
+        """Replace automatic detections and refresh manual event statistics.
 
         Args:
-            data_provider: Unused analysis data provider.
-            context: Optional run context.
-            dependencies: Dependency mapping containing ``radon_velocity``.
+            data_provider: Acquisition provider for lazy result loading.
+            context: Optional progress and cancellation callbacks.
+            dependencies: Parent Radon analysis for this channel and ROI.
 
         Returns:
-            Current analysis result with recalculated event statistics.
-
-        Raises:
-            ValueError: If dependency data is missing or has no plot data.
+            Updated event table and summary.
         """
-        _ = data_provider
+        return self._analyze(data_provider, dependencies, context, detect=True)
+
+    def refresh_statistics(
+        self,
+        data_provider: AnalysisDataProvider,
+        dependencies: dict[str, BaseAnalysis],
+        context: AnalysisRunContext | None = None,
+    ) -> AnalysisResult:
+        """Recalculate statistics after a parent rerun, preserving all intervals.
+
+        Args:
+            data_provider: Acquisition provider for lazy result loading.
+            dependencies: Parent Radon analysis.
+            context: Optional progress and cancellation callbacks.
+
+        Returns:
+            Updated event table and summary.
+        """
+        return self._analyze(data_provider, dependencies, context, detect=False)
+
+    def _analyze(
+        self,
+        data_provider: AnalysisDataProvider,
+        dependencies: dict[str, BaseAnalysis] | None,
+        context: AnalysisRunContext | None,
+        *,
+        detect: bool,
+    ) -> AnalysisResult:
+        """Prepare all replacement rows before modifying the current store."""
         if context is not None:
             context.report_progress(0.0, "Preparing event analysis")
             context.raise_if_cancelled()
+        parent = (dependencies or {}).get(RADON_VELOCITY_ANALYSIS_NAME)
+        expected = int(self.result.summary.get("num_events", 0))
+        if parent is not None and isinstance(data_provider, AcqImageAnalysisDataProvider):
+            missing = []
+            if parent.result.table is None:
+                missing.append(parent.key)
+            if expected > len(self.events):
+                missing.append(self.key)
+            if missing:
+                data_provider.load_analysis_tables(missing)
+        self._require_loaded_events(expected)
         plot_data = self._required_parent_plot_data(dependencies)
-        self.events.reanalyze_events(plot_data, self.pre_post_win_sec)
+        retained = [
+            event.with_stats(plot_data, self.pre_post_win_sec)
+            for event in self.get_events()
+            if not detect or event.event_type == EventType.USER
+        ]
+        if detect:
+            retained.extend(self.detect_events(plot_data))
+        if context is not None:
+            context.raise_if_cancelled()
+        self.events = AcqImageEventStore(retained)
         self._sync_result_outputs()
         self.result.summary = self.finalize_summary(self.result.summary)
         self.set_dirty()
@@ -669,66 +769,43 @@ class EventAnalysis(BaseAnalysis):
             context.report_progress(1.0, "Event analysis complete")
         return self.result
 
-    def detect_events(
-        self,
-        plot_data: AnalysisPlotData,
-        *,
-        min_change_mm_s: float,
-        min_nan_samples: int = 2,
-    ) -> list[AcqImageEvent]:
-        """Preview velocity events without modifying stored events or results.
+    def _require_loaded_events(self, expected: int | None = None) -> None:
+        """Protect saved manual rows from edits to a still-unloaded store."""
+        if expected is None:
+            expected = int(self.result.summary.get("num_events", 0))
+        if expected > len(self.events):
+            raise ValueError("Saved event rows are missing. Load the event table before editing.")
 
-        Consecutive changes in absolute speed in the same direction form one
-        rise or fall. Plateaus and missing values break a trend. Turning points
-        belong to both adjacent trends. Gap endpoints are the first and last
-        missing samples. Statistics use the original signed velocity.
+    def detect_events(self, plot_data: AnalysisPlotData) -> list[AcqImageEvent]:
+        """Preview automatic events using the configured detection settings.
 
         Args:
-            plot_data: Radon velocity in mm/s against time in seconds.
-            min_change_mm_s: Positive minimum total speed change per trend.
-            min_nan_samples: Minimum consecutive NaNs, at least two to span time.
+            plot_data: Radon time in seconds and signed velocity in mm/s.
 
         Returns:
-            Chronological candidates with statistics and provisional IDs.
-            Pass selected candidates to add_events before other store edits.
-
-        Raises:
-            ValueError: For invalid thresholds, nonfinite
-                or nonincreasing times, or infinite velocities.
+            Chronological events with statistics. IDs follow retained manual IDs.
+            Calling this method leaves the store unchanged.
         """
-        if isinstance(min_change_mm_s, bool) or not math.isfinite(min_change_mm_s) or min_change_mm_s <= 0:
-            raise ValueError("min_change_mm_s must be finite and positive")
-        if type(min_nan_samples) is not int or min_nan_samples < 2:
-            raise ValueError("min_nan_samples must be an integer >= 2")
+        params = EventDetectionParams.model_validate(self.detection_params)
         times, velocity = plot_data.x, plot_data.y
-        if any(not math.isfinite(t) or (i and t <= times[i - 1]) for i, t in enumerate(times)):
-            raise ValueError("Radon times must be finite and strictly increasing")
-        if any(math.isinf(v) for v in velocity):
-            raise ValueError("Radon velocity must be finite or NaN")
-
+        runs = detect_changes(
+            times,
+            velocity,
+            window_sec=params.window_sec,
+            min_change_mm_s=params.min_change_mm_s,
+            refractory_sec=params.refractory_sec,
+            detect_nan_gaps=params.detect_nan_gaps,
+            min_nan_gap_sec=params.min_nan_gap_sec,
+        )
+        first_id = max((e.id for e in self.get_events() if e.event_type == EventType.USER), default=0) + 1
         candidates: list[AcqImageEvent] = []
-        next_id = max((event.id for event in self.get_events()), default=0) + 1
-        window = self.pre_post_win_sec
-        # Group adjacent sample pairs so a reversal shares its turning sample.
-        kinds = (_edge_type(a, b) for a, b in pairwise(velocity))
-        stop = 0
-        for kind, edges in groupby(kinds):
-            start = stop
-            stop += sum(1 for _ in edges)
-            if kind is None:
-                continue
-            if kind == EventType.NAN_GAP:
-                if stop - start + 1 < min_nan_samples:
-                    continue
-            elif abs(abs(velocity[stop]) - abs(velocity[start])) < min_change_mm_s:
-                continue
-            event = AcqImageEvent(next_id, times[start], times[stop], kind)
-            # Limit the three statistics scans to this event and its windows.
+        window = params.pre_post_win_sec
+        for eid, (start, stop, kind) in enumerate(runs, first_id):
+            event = AcqImageEvent(eid, times[start], times[stop], EventType(kind))
             left = bisect_left(times, event.x0 - window)
             right = bisect_right(times, event.x1 + window)
             local = replace(plot_data, x=times[left:right], y=velocity[left:right])
             candidates.append(event.with_stats(local, window))
-            next_id += 1
         return candidates
 
     def add_event(
@@ -746,12 +823,13 @@ class EventAnalysis(BaseAnalysis):
             x0: First x-coordinate.
             x1: Second x-coordinate.
             plot_data: Parent plot data used to calculate stats.
-            event_type: Event category.
+            event_type: Only USER is allowed for manual additions.
             event_id: Optional caller-supplied id.
 
         Returns:
             Created event.
         """
+        self._require_loaded_events()
         event = self.events.add_event(
             x0,
             x1,
@@ -765,7 +843,7 @@ class EventAnalysis(BaseAnalysis):
         return event
 
     def add_events(self, events: list[AcqImageEvent]) -> list[AcqImageEvent]:
-        """Add multiple already-calculated events and mark analysis dirty.
+        """Import already-calculated rows, preserving their assigned types and IDs.
 
         Args:
             events: Events to add.
@@ -773,13 +851,14 @@ class EventAnalysis(BaseAnalysis):
         Returns:
             Added events.
         """
+        self._require_loaded_events()
         added = self.events.add_events(events)
         self._sync_result_outputs()
         self.set_dirty()
         return added
 
     def delete_event(self, event_id: int) -> None:
-        """Delete one event and mark analysis dirty.
+        """Delete a manual event and mark analysis dirty.
 
         Args:
             event_id: Event id to delete.
@@ -797,14 +876,14 @@ class EventAnalysis(BaseAnalysis):
         x1: float | None = None,
         event_type: EventType | None = None,
     ) -> AcqImageEvent:
-        """Update one event and mark analysis dirty.
+        """Update a manual event and mark analysis dirty.
 
         Args:
             event_id: Event id.
             plot_data: Parent plot data used to calculate stats.
             x0: Optional replacement x0.
             x1: Optional replacement x1.
-            event_type: Optional replacement category.
+            event_type: Only USER or None is allowed.
 
         Returns:
             Updated event.
@@ -950,7 +1029,8 @@ class EventAnalysis(BaseAnalysis):
             self._sync_result_outputs()
         else:
             self.events = AcqImageEventStore()
-            self._sync_result_outputs()
+            # Preserve saved counts until the lazy event table has been read.
+            self.result.table = None
         self.set_clean()
 
     def table_with_bookkeeping(self) -> pd.DataFrame | None:
@@ -960,6 +1040,7 @@ class EventAnalysis(BaseAnalysis):
             DataFrame including bookkeeping columns. Always rematerializes from
             the in-memory event store so CSV save stays aligned after unload.
         """
+        self._require_loaded_events()
         self._sync_result_outputs()
         return super().table_with_bookkeeping()
 
@@ -1056,17 +1137,6 @@ class EventAnalysis(BaseAnalysis):
         if plot_data is None:
             raise ValueError("Event analysis requires radon_velocity plot data")
         return plot_data
-
-
-def _edge_type(first: float, second: float) -> EventType | None:
-    """Classify the interval between two consecutive Radon estimates."""
-    if math.isnan(first) and math.isnan(second):
-        return EventType.NAN_GAP
-    if abs(second) > abs(first):
-        return EventType.RISE
-    if abs(second) < abs(first):
-        return EventType.FALL
-    return None
 
 
 def calculate_window_stats(

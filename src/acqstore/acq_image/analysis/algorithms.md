@@ -10,8 +10,7 @@ the code, this file records the code and lists the docstring under
 This file does not change them.
 
 Scope so far: the shared analysis contract, `radon_velocity`, `heart_rate`,
-`diameter`, and `sum_intensity`. The registered analysis not yet written
-up is `event`. Trace-peak code under `acqstore.acq_trace.analysis` is a
+`diameter`, `sum_intensity`, and `event`. Trace-peak code under `acqstore.acq_trace.analysis` is a
 different stack and is out of scope until explicitly added.
 
 ## How this file is organized
@@ -114,7 +113,7 @@ summary tables across a loaded file list. They do not schedule workers.
 
 Heart rate, sum intensity, and event analysis do not start a pool.
 Sum intensity is one 1D pass. Heart rate is two spectral estimates on
-one series. Event analysis only recomputes window statistics.
+one series. Event analysis detects deviations from a running mean and computes window statistics.
 
 ### Inside one file
 
@@ -1201,8 +1200,37 @@ has been edited in source.
 | `sum_intensity_presets.py` | `description` is `""` | Intended sentences exist only as comments |
 | `RadonVelocityBatchStrategy` | Calls `set_execution_options` with `use_multiprocessing` and `processes` | Docstring says those arguments are stored and not applied |
 
-## Not yet inventoried
+## Event detection on signed Radon velocity
 
-From `register_builtin_analyses`, still to be written in this file:
+An explicit `event` run uses the selected channel and ROI's Radon time and
+velocity arrays. It preserves manual `USER` intervals and replaces all other
+types, including when the detector finds no candidates. Automatically
+refreshing dependents after a Radon rerun only recalculates statistics.
 
-- `event`
+At each sample time t, compare signed velocity in two adjacent windows of
+width w (`window_sec`). Subtract the mean in [t − w, t) from the mean in
+[t, t + w). Assign the difference to t. Averaging can suppress oscillations
+and attenuate brief changes. Require at least two consecutive differences
+of the same sign with magnitude at least `min_change_mm_s`. Positive runs
+are rises and negative runs are falls. An increase from −2 to −1 mm/s
+is a rise. Each interval spans the first through last qualifying timestamps.
+Its duration measures time above threshold, which depends on the averaging
+window and need not match the duration of a physiological transition.
+
+Both windows must fit within the recording. Each mean ignores missing
+Radon estimates (NaNs). If either window has no finite measurements, the
+comparison is undefined and breaks the run. A rise or fall can span missing
+samples, so the precise timing of a change within a gap is uncertain.
+Gap reporting is independent and can overlap a rise or fall. Enabling
+`detect_nan_gaps` reports a run when the time from its first to last NaN
+is at least `min_nan_gap_sec`, including runs at either recording boundary.
+A gap alone does not establish that blood flow stopped.
+
+After accepting a rise or fall, skip any rise or fall starting less than
+`refractory_sec` (default 1.0 s) after its last qualifying timestamp.
+Skipped events and NaN gaps do not restart the timer. Set it to zero to
+keep every qualifying velocity event.
+
+Defaults are 0.2 s per window, a 0.35 mm/s threshold, gap reporting on,
+and a 0.22 s minimum gap duration. The independent `pre_post_win_sec` setting
+defaults to 1 s and affects statistics only.
