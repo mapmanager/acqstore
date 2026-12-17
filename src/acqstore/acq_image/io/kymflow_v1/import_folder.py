@@ -241,7 +241,6 @@ def _plan_one_file(
     point_event_duration_sec: float,
 ) -> FileImportStatus:
     """Build a dry-run status for one acquisition without writing."""
-    del point_event_duration_sec  # reserved for future event validation in dry-run
     status = _base_status(source, rel_tif)
     try:
         _fill_roi_and_analysis_plan(
@@ -250,6 +249,7 @@ def _plan_one_file(
             status,
             roi_mode=roi_mode,
             channel_map=channel_map,
+            point_event_duration_sec=point_event_duration_sec,
         )
     except Exception as exc:
         status.errors.append(str(exc))
@@ -274,6 +274,7 @@ def _import_one_file(
             status,
             roi_mode=roi_mode,
             channel_map=channel_map,
+            point_event_duration_sec=point_event_duration_sec,
         )
         if status.errors:
             return status
@@ -306,6 +307,65 @@ def _base_status(source: Path, rel_tif: str) -> FileImportStatus:
     )
 
 
+def _record_event_import_failure(status: FileImportStatus, message: str) -> None:
+    """Record a fatal selected-ROI event import failure on ``status``.
+
+    Args:
+        status: Per-file import status to update.
+        message: Failure detail without the standard prefix.
+    """
+    status.errors.append(f"Failed event import for {status.rel_tif}: {message}")
+    status.imported_events = False
+
+
+def _validate_selected_roi_events(
+    source: Path,
+    rel_tif: str,
+    status: FileImportStatus,
+    *,
+    point_event_duration_sec: float,
+) -> None:
+    """Validate that every selected-ROI v1 event can be mapped.
+
+    Args:
+        source: Read-only kymflow v1 folder.
+        rel_tif: Relative TIFF path.
+        status: Per-file status with selected ROI ids already filled.
+        point_event_duration_sec: Duration used to expand point-like v1 events.
+    """
+    events_by_roi = {}
+    if status.has_flow_json:
+        events_by_roi = v1_read.load_velocity_events(source, rel_tif) or {}
+
+    event_count = 0
+    for roi_id in status.selected_roi_ids:
+        raw_events = events_by_roi.get(int(roi_id), [])
+        event_count += len(raw_events)
+        for index, raw_event in enumerate(raw_events, start=1):
+            try:
+                map_v1_event_to_x_interval(
+                    raw_event,
+                    point_event_duration_sec=point_event_duration_sec,
+                )
+                map_v1_event_type(raw_event.get("event_type"))
+            except (TypeError, ValueError) as exc:
+                _record_event_import_failure(
+                    status,
+                    f"roi_id={roi_id} event {index} cannot be mapped: {exc}",
+                )
+    status.event_count = event_count
+    if status.errors:
+        status.imported_events = False
+        return
+    if event_count and not status.imported_velocity:
+        _record_event_import_failure(
+            status,
+            f"{event_count} selected-ROI event(s) present but velocity is missing",
+        )
+        return
+    status.imported_events = event_count > 0 and status.imported_velocity
+
+
 def _fill_roi_and_analysis_plan(
     source: Path,
     rel_tif: str,
@@ -313,6 +373,7 @@ def _fill_roi_and_analysis_plan(
     *,
     roi_mode: RoiMode,
     channel_map: dict[int, int],
+    point_event_duration_sec: float,
 ) -> None:
     """Populate ROI selection and planned velocity/event flags on ``status``."""
     if not status.has_stem_json:
@@ -333,11 +394,23 @@ def _fill_roi_and_analysis_plan(
         status.warnings.append(
             f"Missing flow-analysis for {rel_tif}; velocity/events will be skipped"
         )
+        _validate_selected_roi_events(
+            source,
+            rel_tif,
+            status,
+            point_event_duration_sec=point_event_duration_sec,
+        )
         return
 
     frame = v1_read.load_flow_analysis_csv(source, rel_tif)
     if frame is None:
         status.warnings.append(f"flow-analysis CSV missing for {rel_tif}; skip velocity")
+        _validate_selected_roi_events(
+            source,
+            rel_tif,
+            status,
+            point_event_duration_sec=point_event_duration_sec,
+        )
         return
 
     try:
@@ -348,6 +421,12 @@ def _fill_roi_and_analysis_plan(
         )
     except ValueError as exc:
         status.warnings.append(f"Velocity map issue for {rel_tif}: {exc}")
+        _validate_selected_roi_events(
+            source,
+            rel_tif,
+            status,
+            point_event_duration_sec=point_event_duration_sec,
+        )
         return
 
     selected_set = set(selected)
@@ -360,16 +439,12 @@ def _fill_roi_and_analysis_plan(
             f"No velocity rows for selected ROI(s) {selected} in {rel_tif}"
         )
 
-    events_by_roi = v1_read.load_velocity_events(source, rel_tif) or {}
-    event_count = 0
-    for roi_id in selected:
-        event_count += len(events_by_roi.get(roi_id, []))
-    status.event_count = event_count
-    status.imported_events = event_count > 0 and status.imported_velocity
-    if event_count and not status.imported_velocity:
-        status.warnings.append(
-            f"Events present for {rel_tif} but velocity missing; events will be skipped"
-        )
+    _validate_selected_roi_events(
+        source,
+        rel_tif,
+        status,
+        point_event_duration_sec=point_event_duration_sec,
+    )
 
 
 def _copy_raw_pair(
@@ -409,6 +484,7 @@ def _convert_and_save(
     """Build AcqStore runtime state on the destination TIFF and save."""
     from acqstore.acq_image.acq_image import AcqImage
     from acqstore.acq_image.analysis.event_analysis.event_analysis import (
+        AcqImageEvent,
         EventAnalysis,
         EventType,
     )
@@ -506,6 +582,10 @@ def _convert_and_save(
 
     event_total = 0
     events_by_roi = v1_read.load_velocity_events(source, rel_tif) or {}
+    planned_event_count = sum(
+        len(events_by_roi.get(int(roi_id), []))
+        for roi_id in status.selected_roi_ids
+    )
     for roi_id in status.selected_roi_ids:
         raw_events = events_by_roi.get(int(roi_id), [])
         if not raw_events:
@@ -525,16 +605,18 @@ def _convert_and_save(
                     parent = candidate
                     break
         if parent is None:
-            status.warnings.append(
-                f"Skip events for roi_id={roi_id}: no radon_velocity parent"
+            _record_event_import_failure(
+                status,
+                f"roi_id={roi_id} has no radon_velocity parent",
             )
-            continue
+            return
         plot_data = parent.get_plot_data()
         if plot_data is None:
-            status.warnings.append(
-                f"Skip events for roi_id={roi_id}: radon_velocity has no plot data"
+            _record_event_import_failure(
+                status,
+                f"roi_id={roi_id} radon_velocity has no plot data",
             )
-            continue
+            return
 
         event_analysis = acq_image.analysis_set.create(
             EventAnalysis.analysis_name,
@@ -543,26 +625,54 @@ def _convert_and_save(
         )
         assert isinstance(event_analysis, EventAnalysis)
 
-        for raw_event in raw_events:
+        mapped_events: list[AcqImageEvent] = []
+        for index, raw_event in enumerate(raw_events, start=1):
             try:
                 x0, x1 = map_v1_event_to_x_interval(
                     raw_event,
                     point_event_duration_sec=point_event_duration_sec,
                 )
                 event_type = EventType(map_v1_event_type(raw_event.get("event_type")))
-            except ValueError as exc:
-                status.warnings.append(f"Skip one event on roi_id={roi_id}: {exc}")
-                continue
-            event_analysis.add_event(
-                x0,
-                x1,
-                plot_data=plot_data,
-                event_type=event_type,
+                mapped_events.append(
+                    AcqImageEvent(
+                        id=index,
+                        x0=x0,
+                        x1=x1,
+                        event_type=event_type,
+                    ).with_stats(plot_data, event_analysis.pre_post_win_sec)
+                )
+            except (TypeError, ValueError) as exc:
+                _record_event_import_failure(
+                    status,
+                    f"roi_id={roi_id} event {index} cannot be mapped: {exc}",
+                )
+                return
+        try:
+            added = event_analysis.add_events(mapped_events)
+        except Exception as exc:
+            _record_event_import_failure(
+                status,
+                f"roi_id={roi_id} could not be saved: {exc}",
             )
-            event_total += 1
+            return
+        if len(added) != len(raw_events):
+            _record_event_import_failure(
+                status,
+                f"roi_id={roi_id} saved {len(added)} of {len(raw_events)} events",
+            )
+            return
+        event_total += len(added)
 
     status.event_count = event_total
     status.imported_events = event_total > 0
+    if event_total != planned_event_count:
+        _record_event_import_failure(
+            status,
+            f"imported {event_total} of {planned_event_count} selected-ROI events",
+        )
+        return
+    if status.errors:
+        return
 
     acq_image.analysis_set.set_dirty()
     acq_image.save()
@@ -585,6 +695,24 @@ def _print_report(report: KymflowV1ImportReport) -> None:
             print(f"    warn: {warning}")
         for error in item.errors:
             print(f"    error: {error}")
+
+    failed = [item for item in report.files if item.errors]
+    event_failed = [
+        item
+        for item in failed
+        if any(error.startswith("Failed event import") for error in item.errors)
+    ]
+    print(f"failed_files={len(failed)}")
+    print(f"failed_event_imports={len(event_failed)}")
+    if failed:
+        print("=== failures ===")
+        for item in failed:
+            print(
+                f"  {item.rel_tif} copied={item.copied} saved={item.saved} "
+                f"events={item.event_count}"
+            )
+            for error in item.errors:
+                print(f"    error: {error}")
 
 
 def _cli_progress(progress: ImportProgress) -> None:
