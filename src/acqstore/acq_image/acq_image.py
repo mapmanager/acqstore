@@ -575,7 +575,7 @@ class AcqImage:
                 supported by the OME-Zarr writer backend.
             overwrite: Whether to replace an existing local destination store.
             zarr_format: Target Zarr format. ``3`` writes NGFF 0.5; ``2``
-                writes NGFF 0.4.
+                writes NGFF 0.4 (legacy, unmaintained).
 
         Returns:
             None.
@@ -608,7 +608,7 @@ class AcqImage:
         Args:
             path: Local directory or ``s3://`` store destination.
             overwrite: Whether to replace an existing local destination.
-            zarr_format: Target Zarr format, ``3`` or ``2``.
+            zarr_format: Target Zarr format, ``3`` or ``2`` (legacy).
 
         Returns:
             None.
@@ -644,7 +644,7 @@ class AcqImage:
                 paths and ``s3://`` stores are supported by the writer backend.
             overwrite: Whether to replace an existing local destination store.
             zarr_format: Target Zarr format. ``3`` writes NGFF 0.5; ``2``
-                writes NGFF 0.4.
+                writes NGFF 0.4 (legacy, unmaintained).
 
         Returns:
             None.

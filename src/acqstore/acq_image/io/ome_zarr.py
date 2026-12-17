@@ -2,7 +2,9 @@
 
 The public acqstore API is intentionally independent of the concrete OME-Zarr
 implementation library. Writing uses ``bioio-ome-zarr`` so new exports default
-to OME-NGFF 0.5 / Zarr v3 while still allowing Zarr v2 / NGFF 0.4 on request.
+to OME-NGFF 0.5 / Zarr v3. Zarr v2 / NGFF 0.4 export (``zarr_format=2``) is
+legacy: it is kept working but is not maintained, and new features target
+Zarr v3 only.
 Reading validates OME-NGFF metadata strictly instead of inventing missing axes
 or physical calibration. Native ``.cs.ome.zarr`` stores also embed an acqstore
 header snapshot, which is treated as required and strict when present.
@@ -205,7 +207,7 @@ def build_ome_ngff_metadata(
     Args:
         pixels: Source pixels and acquisition metadata.
         zarr_format: Target Zarr format, ``3`` for NGFF 0.5 or ``2`` for NGFF
-            0.4.
+            0.4 (legacy, unmaintained).
 
     Returns:
         OME-NGFF ``multiscales`` entry for one image.
@@ -336,7 +338,7 @@ def write_acq_pixels_ome_zarr(
         overwrite: Whether to replace an existing local destination. S3 overwrite
             cleanup must be performed by the caller or AWS CLI.
         zarr_format: Target Zarr format. ``3`` writes NGFF 0.5; ``2`` writes
-            NGFF 0.4.
+            NGFF 0.4 (legacy, unmaintained).
         include_acqstore_pixels: When true, embed a strict acqstore header
             snapshot in root attrs for native round-tripping.
 

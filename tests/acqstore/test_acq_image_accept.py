@@ -15,7 +15,8 @@ import pytest
 import tifffile
 
 from acqstore.acq_image.acq_image import AcqImage
-from acqstore.schema import ACQ_FILE_LIST_SCHEMA
+from acqstore.acq_image.metadata import EXPERIMENT_METADATA_SCHEMA
+from acqstore.schema import ACQ_FILE_LIST_SCHEMA, ValueType
 
 _SECTION = 'experiment_metadata'
 
@@ -134,3 +135,46 @@ def test_schema_accept_column_is_editable_bool() -> None:
     fields = {field.name: field for field in ACQ_FILE_LIST_SCHEMA.fields}
     assert fields['accept'].editable is True
     assert fields['accept'].value_type.name == 'BOOL'
+
+
+def _non_default_value(field_name: str) -> object:
+    """Return a valid value that differs from the field's default.
+
+    Args:
+        field_name: Experiment metadata schema field name.
+
+    Returns:
+        A value of the field's declared type that is not its default.
+    """
+    field = {fs.name: fs for fs in EXPERIMENT_METADATA_SCHEMA.fields}[field_name]
+    by_type = {
+        ValueType.STR: 'edited',
+        ValueType.INT: 3,
+        ValueType.FLOAT: 1.5,
+        ValueType.BOOL: not field.default_value,
+    }
+    return by_type[field.value_type]
+
+
+@pytest.mark.parametrize('field_name', EXPERIMENT_METADATA_SCHEMA.field_names())
+def test_every_experiment_metadata_edit_marks_image_dirty(tmp_path: Path, field_name: str) -> None:
+    acq = _new_image(tmp_path)
+    value = _non_default_value(field_name)
+
+    acq.apply_metadata_patch(_SECTION, {field_name: value})
+
+    assert acq.is_dirty is True
+    acq.save()
+    reloaded = AcqImage(acq.path)
+    assert reloaded.get_metadata_section(_SECTION).get_values()[field_name] == value
+
+
+def test_section_attribute_assignment_cannot_bypass_dirty_tracking(tmp_path: Path) -> None:
+    acq = _new_image(tmp_path)
+    section = acq.get_metadata_section(_SECTION)
+
+    with pytest.raises(ValueError, match='frozen'):
+        section.species = 'rat'
+
+    assert acq.is_dirty is False
+    assert section.species == ''

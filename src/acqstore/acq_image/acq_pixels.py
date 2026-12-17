@@ -207,7 +207,7 @@ class AcqPixels:
                 stores, and ``s3://`` stores are supported by the writer backend.
             overwrite: Whether to replace an existing local destination.
             zarr_format: Target Zarr format. ``3`` writes NGFF 0.5; ``2``
-                writes NGFF 0.4.
+                writes NGFF 0.4 (legacy, unmaintained).
             include_acqstore_pixels: When true, embed a lightweight acqstore
                 header snapshot for round-tripping.
 

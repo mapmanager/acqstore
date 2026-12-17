@@ -10,7 +10,7 @@ Main entry points:
 
 from __future__ import annotations
 
-from dataclasses import MISSING, dataclass, fields, replace
+from dataclasses import replace
 from collections.abc import Callable, Mapping
 from typing import Any, ClassVar
 
@@ -30,80 +30,6 @@ from acqstore.schema import (
 from acqstore.utils.logging import get_logger
 
 logger = get_logger(__name__)
-
-
-@dataclass
-class FieldMetadata:
-    """Structured metadata for form field definitions.
-
-    Provides type-safe field metadata to avoid typos in metadata dictionaries.
-    Used by GUI forms to configure field visibility, editability, and layout.
-
-    Attributes:
-        editable: Whether the field can be edited by the user.
-        label: Display label for the field.
-        widget_type: Type of widget to use (e.g., "text", "number").
-        grid_span: Number of grid columns this field spans.
-        visible: Whether the field should be visible in forms.
-        description: Human-readable description of the field for documentation.
-    """
-
-    editable: bool = True
-    label: str = ""
-    widget_type: str = "text"
-    grid_span: int = 1
-    visible: bool = True
-    description: str = ""
-
-    def to_dict(self) -> dict[str, Any]:
-        """Convert to dictionary for use in field(metadata=...).
-
-        Returns:
-            Dictionary containing all field metadata attributes
-        """
-        result = {
-            "editable": self.editable,
-            "label": self.label,
-            "widget_type": self.widget_type,
-            "grid_span": self.grid_span,
-            "visible": self.visible,
-            "description": self.description,
-        }
-        return result
-
-
-def field_metadata(
-    editable: bool = True,
-    label: str = "",
-    widget_type: str = "text",
-    grid_span: int = 1,
-    visible: bool = True,
-    description: str = "",
-) -> dict[str, Any]:
-    """Create field metadata dictionary.
-
-    Convenience function that creates a FieldMetadata instance and converts
-    it to a dictionary suitable for use in dataclass field metadata.
-
-    Args:
-        editable: Whether the field can be edited by the user.
-        label: Display label for the field.
-        widget_type: Type of widget to use (e.g., "text", "number").
-        grid_span: Number of grid columns this field spans.
-        visible: Whether the field should be visible in forms.
-        description: Human-readable description of the field for documentation.
-
-    Returns:
-        Dictionary containing field metadata attributes.
-    """
-    return FieldMetadata(
-        editable=editable,
-        label=label,
-        widget_type=widget_type,
-        grid_span=grid_span,
-        visible=visible,
-        description=description,
-    ).to_dict()
 
 
 def generate_schema_docs(schema: SchemaDefinition, print_markdown: bool = True) -> pd.DataFrame:
@@ -142,74 +68,6 @@ def generate_schema_docs(schema: SchemaDefinition, print_markdown: bool = True) 
             print(f'  -->> e:{exc}')
             print()
     return df
-    
-def _generateDocs(dc: type, print_markdown: bool = True) -> pd.DataFrame:
-    """Generate documentation DataFrame from a dataclass.
-
-    Extracts field information from a dataclass including name, display name,
-    default value, and description. Optionally prints a markdown table to console.
-
-    Args:
-        dc: The dataclass type to document.
-        print_markdown: If True, print markdown table to console. Defaults to True.
-
-    Returns:
-        pandas DataFrame with columns: name, display_name, default_value, description.
-    """
-    rows = []
-    for field_obj in fields(dc):
-        # Get metadata
-        meta = field_obj.metadata
-        
-        # Extract field information
-        name = field_obj.name
-        display_name = meta.get("label", "") or name
-        description = meta.get("description", "")
-        
-        # Handle default value
-        if field_obj.default is not MISSING:
-            # Regular default value
-            default_value = field_obj.default
-        elif field_obj.default_factory is not MISSING:
-            # default_factory case
-            factory_name = getattr(field_obj.default_factory, '__name__', 'callable')
-            default_value = f"<factory: {factory_name}>"
-        else:
-            # No default (required field)
-            default_value = "<required>"
-        
-        # Convert default to string representation
-        if default_value is None:
-            default_str = "None"
-        elif isinstance(default_value, str):
-            default_str = f'"{default_value}"'
-        else:
-            default_str = str(default_value)
-        
-        rows.append({
-            "name": name,
-            "display_name": display_name,
-            "default_value": default_str,
-            "description": description,
-        })
-    
-    df = pd.DataFrame(rows)
-    
-    if print_markdown:
-        try:
-            # Try using pandas to_markdown (requires tabulate)
-            print(f"\n## {dc.__name__}\n")
-            print(df.to_markdown(index=False))
-            print()
-        except (ImportError) as e:
-            # Fallback if tabulate is not available
-            # print(f"\n## {dc.__name__}\n")
-            print(df.to_string(index=False))
-            print("\nNote: Install 'tabulate' for markdown table format")
-            print(f"  -->> e:{e}")
-            print()
-    
-    return df
 
 
 class ExperimentMetadata(BaseModel):
@@ -225,9 +83,11 @@ class ExperimentMetadata(BaseModel):
     are rejected. Loose external input (for example KymFlow v1 metadata) must be
     converted at its own import boundary before reaching this model.
 
-    Edits go through :meth:`update_values`, which validates the whole patch
-    before applying any of it and tracks dirty state. Direct attribute
-    assignment is type-validated but bypasses dirty tracking.
+    The model is frozen: every runtime edit must go through
+    :meth:`update_values` (or ``AcqImage.apply_metadata_patch``), which
+    validates the whole patch before applying any of it and marks the instance
+    dirty, so an edit can never be lost on save. Direct attribute assignment
+    raises ``ValueError``.
 
     Attributes:
         accepted: User's decision to include this acquisition file in
@@ -250,11 +110,13 @@ class ExperimentMetadata(BaseModel):
         note: Free-form notes or comments.
     """
 
+    # frozen=True: the only edit path is update_values, which tracks dirty
+    # state. Plain attribute assignment would bypass it and lose edits on save.
     model_config = ConfigDict(
         strict=True,
         extra='forbid',
         str_strip_whitespace=True,
-        validate_assignment=True,
+        frozen=True,
     )
 
     metadata_section_id: ClassVar[str] = 'experiment_metadata'
@@ -393,9 +255,10 @@ class ExperimentMetadata(BaseModel):
         for name in patch:
             new_value = getattr(candidate, name)
             if getattr(self, name) != new_value:
-                # Already validated as part of ``candidate``; this assignment
-                # re-validates the same value and cannot fail.
-                setattr(self, name, new_value)
+                # The model is frozen, so write the field value directly. It
+                # was already validated as part of ``candidate``.
+                self.__dict__[name] = new_value
+                self.__pydantic_fields_set__.add(name)
                 changed = True
         if changed:
             self._is_dirty = True

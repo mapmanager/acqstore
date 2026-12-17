@@ -172,13 +172,38 @@ def test_experiment_metadata_constructor_rejects_unknown_keyword() -> None:
         ExperimentMetadata(spceies='mouse')  # type: ignore[call-arg]
 
 
-def test_experiment_metadata_assignment_is_validated_but_not_dirty_tracked() -> None:
-    m = ExperimentMetadata()
-    with pytest.raises(ValueError):
-        m.depth = 'deep'  # type: ignore[assignment]
-    m.species = 'rat'
-    assert m.species == 'rat'
+@pytest.mark.parametrize(
+    ('field_name', 'value'),
+    [('species', 'rat'), ('depth', 1.5), ('accepted', False), ('depth', 'deep')],
+)
+def test_experiment_metadata_rejects_direct_assignment(field_name: str, value: object) -> None:
+    """The model is frozen so no edit can bypass dirty tracking.
+
+    Regression: assignment used to change the value without marking the
+    metadata dirty, so the edit was silently lost on save.
+    """
+    m = ExperimentMetadata(species='mouse', depth=2.0)
+    before = m.to_dict()
+
+    with pytest.raises(ValueError, match='frozen'):
+        setattr(m, field_name, value)
+
+    assert m.to_dict() == before
     assert m.is_dirty() is False
+
+
+def test_experiment_metadata_update_values_is_the_dirty_tracked_edit_path() -> None:
+    m = ExperimentMetadata(species='mouse')
+
+    m.update_values({'species': 'rat', 'accepted': False})
+
+    assert m.species == 'rat'
+    assert m.accepted is False
+    assert m.is_dirty() is True
+    assert m.to_dict()['species'] == 'rat'
+    assert ExperimentMetadata.from_dict(m.to_dict()) == ExperimentMetadata(
+        species='rat', accepted=False
+    )
 
 
 def test_experiment_metadata_mixed_patch_failure_is_atomic() -> None:
