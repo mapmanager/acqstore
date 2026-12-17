@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 
 from acqstore.schema import (
     ACQ_FILE_LIST_SCHEMA,
@@ -12,6 +13,8 @@ from acqstore.schema import (
     SchemaDefinition,
     ValueType,
     card_groups,
+    metadata_field,
+    schema_definition_from_model,
     validate_patch_for_schema,
     validate_values_for_schema,
 )
@@ -201,3 +204,59 @@ def test_acqstore_does_not_import_cloudscope() -> None:
         text = py_file.read_text()
         assert 'from cloudscope' not in text
         assert 'import cloudscope' not in text
+
+
+class _ExampleModel(BaseModel):
+    """Model covering every supported annotation for schema derivation tests."""
+
+    label: str = metadata_field('', display_name='Label', description='A label.', group='G1')
+    count: int | None = metadata_field(None, display_name='Count', unit='n', group='G2')
+    ratio: float = metadata_field(0.5, display_name='Ratio', editable=False, visible=False)
+    flag: bool = metadata_field(True, display_name='Flag')
+
+
+def test_schema_definition_from_model_maps_fields_in_declaration_order() -> None:
+    schema = schema_definition_from_model(_ExampleModel, schema_id='example', version=3)
+
+    assert schema.schema_id == 'example'
+    assert schema.version == 3
+    assert schema.field_names() == ('label', 'count', 'ratio', 'flag')
+    by_name = {field.name: field for field in schema.fields}
+    assert by_name['label'].value_type is ValueType.STR
+    assert by_name['label'].description == 'A label.'
+    assert by_name['label'].group == 'G1'
+    assert by_name['count'].value_type is ValueType.INT
+    assert by_name['count'].default_value is None
+    assert by_name['count'].unit == 'n'
+    assert by_name['ratio'].value_type is ValueType.FLOAT
+    assert by_name['ratio'].editable is False
+    assert by_name['ratio'].visible is False
+    assert by_name['flag'].value_type is ValueType.BOOL
+    assert by_name['flag'].default_value is True
+    assert by_name['flag'].editable is True
+
+
+def test_schema_definition_from_model_requires_metadata_field() -> None:
+    class _Plain(BaseModel):
+        value: str = ''
+
+    with pytest.raises(ValueError, match='metadata_field'):
+        schema_definition_from_model(_Plain, schema_id='plain', version=1)
+
+
+def test_schema_definition_from_model_rejects_unsupported_annotation() -> None:
+    class _Unsupported(BaseModel):
+        items: list[str] = metadata_field([], display_name='Items')
+
+    with pytest.raises(TypeError, match='items'):
+        schema_definition_from_model(_Unsupported, schema_id='bad', version=1)
+
+
+def test_schema_definition_from_model_rejects_unknown_extra_keys() -> None:
+    from pydantic import Field
+
+    class _Extra(BaseModel):
+        value: str = Field('', json_schema_extra={'display_name': 'Value', 'widget': 'x'})
+
+    with pytest.raises(ValueError, match='widget'):
+        schema_definition_from_model(_Extra, schema_id='extra', version=1)

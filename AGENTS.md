@@ -111,8 +111,9 @@ uv run ruff check src tests
   in `tests/acqstore/data/` must `skipif` when it is missing.
 - Tests assert intended behavior. Never weaken a test to make it pass; decide
   whether the code or the expectation is wrong, and say which.
-- Run `uv run pytest` before reporting work done. Baseline: all pass, 8 skipped
-  (NWB without the `nwb` extra, local-only fixtures).
+- Run `uv run pytest` before reporting work done. Baseline: all pass. Skips are
+  allowed only for local-only fixtures or optional extras (e.g. `nwb-remote`);
+  report every skip reason with `uv run pytest -rs`.
 
 ### Docstrings and comments (Google style)
 - Module: docstring stating purpose and main entry points.

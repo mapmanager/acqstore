@@ -50,10 +50,16 @@ def test_experiment_metadata_update_values_updates_field() -> None:
     assert m.depth == 3.0
 
 
-def test_experiment_metadata_update_values_coerces_none_str_to_empty() -> None:
+def test_experiment_metadata_update_values_rejects_none_for_str() -> None:
+    """Strings are cleared with '' only; None is a type error (strict model)."""
     m = ExperimentMetadata(species='x')
-    m.update_values({'species': None})
+    with pytest.raises(ValueError, match='species'):
+        m.update_values({'species': None})
+    assert m.species == 'x'
+    assert m.is_dirty() is False
+    m.update_values({'species': ''})
     assert m.species == ''
+    assert m.is_dirty() is True
 
 
 def test_experiment_metadata_update_values_rejects_unknown_field() -> None:
@@ -73,24 +79,131 @@ def test_experiment_metadata_dirty_flag_tracks_changed_values() -> None:
     assert m.is_dirty() is False
 
 
-def test_experiment_metadata_from_dict_coerces_str_none() -> None:
-    m = ExperimentMetadata.from_dict({'species': None, 'depth': 2.0})
-    assert m.species == ''
-    assert m.depth == 2.0
+def test_experiment_metadata_from_dict_rejects_none_for_str() -> None:
+    with pytest.raises(ValueError, match='species'):
+        ExperimentMetadata.from_dict({'species': None, 'depth': 2.0})
 
 
-def test_experiment_metadata_from_dict_coerces_string_numbers() -> None:
-    m = ExperimentMetadata.from_dict({'depth': '75', 'branch_order': '2'})
-    assert m.depth == 75.0
-    assert m.branch_order == 2
-    assert isinstance(m.depth, float)
-    assert isinstance(m.branch_order, int)
+def test_experiment_metadata_from_dict_rejects_string_numbers() -> None:
+    """Numbers stored as strings are not converted (strict model)."""
+    with pytest.raises(ValueError, match='depth'):
+        ExperimentMetadata.from_dict({'depth': '75'})
+    with pytest.raises(ValueError, match='branch_order'):
+        ExperimentMetadata.from_dict({'branch_order': '2'})
 
 
-def test_experiment_metadata_from_dict_coerces_empty_string_to_none_for_numeric() -> None:
-    m = ExperimentMetadata.from_dict({'depth': '', 'branch_order': ''})
+def test_experiment_metadata_from_dict_rejects_empty_string_for_numeric() -> None:
+    """Numeric fields are cleared with None only."""
+    with pytest.raises(ValueError, match='depth'):
+        ExperimentMetadata.from_dict({'depth': ''})
+    m = ExperimentMetadata.from_dict({'depth': None, 'branch_order': None})
     assert m.depth is None
     assert m.branch_order is None
+
+
+@pytest.mark.parametrize(
+    ('name', 'value', 'expected'),
+    [
+        ('species', 'mouse', 'mouse'),
+        ('species', '  mouse  ', 'mouse'),
+        ('species', '', ''),
+        ('depth', 1.5, 1.5),
+        ('depth', 2, 2.0),
+        ('depth', None, None),
+        ('branch_order', 3, 3),
+        ('branch_order', None, None),
+        ('accepted', True, True),
+        ('accepted', False, False),
+    ],
+)
+def test_experiment_metadata_accepts_exact_types(name: str, value: object, expected: object) -> None:
+    """Exact types are accepted; strings are stripped; int widens to float."""
+    m = ExperimentMetadata.from_dict({name: value})
+    assert getattr(m, name) == expected
+    assert type(getattr(m, name)) is type(expected)
+
+
+@pytest.mark.parametrize(
+    ('name', 'value'),
+    [
+        ('species', None),
+        ('species', 5),
+        ('depth', ''),
+        ('depth', '1.5'),
+        ('depth', True),
+        ('branch_order', 2.0),
+        ('branch_order', 2.5),
+        ('branch_order', '2'),
+        ('branch_order', ''),
+        ('branch_order', True),
+        ('accepted', 0),
+        ('accepted', 1),
+        ('accepted', 1.0),
+        ('accepted', 'false'),
+        ('accepted', 'True'),
+        ('accepted', None),
+    ],
+)
+def test_experiment_metadata_rejects_inexact_types(name: str, value: object) -> None:
+    """Loose input is rejected; conversion belongs at the import boundary."""
+    with pytest.raises(ValueError, match=name):
+        ExperimentMetadata.from_dict({name: value})
+    m = ExperimentMetadata()
+    with pytest.raises(ValueError, match=name):
+        m.update_values({name: value})
+    assert m.is_dirty() is False
+
+
+def test_experiment_metadata_from_dict_rejects_unknown_key() -> None:
+    with pytest.raises(ValueError, match='nope'):
+        ExperimentMetadata.from_dict({'species': 'mouse', 'nope': 1})
+
+
+def test_experiment_metadata_from_dict_none_and_partial_use_defaults() -> None:
+    assert ExperimentMetadata.from_dict(None) == ExperimentMetadata()
+    partial = ExperimentMetadata.from_dict({'species': 'rat'})
+    assert partial.species == 'rat'
+    assert partial.depth is None
+    assert partial.is_dirty() is False
+
+
+def test_experiment_metadata_constructor_rejects_unknown_keyword() -> None:
+    with pytest.raises(ValueError, match='spceies'):
+        ExperimentMetadata(spceies='mouse')  # type: ignore[call-arg]
+
+
+def test_experiment_metadata_assignment_is_validated_but_not_dirty_tracked() -> None:
+    m = ExperimentMetadata()
+    with pytest.raises(ValueError):
+        m.depth = 'deep'  # type: ignore[assignment]
+    m.species = 'rat'
+    assert m.species == 'rat'
+    assert m.is_dirty() is False
+
+
+def test_experiment_metadata_mixed_patch_failure_is_atomic() -> None:
+    """A valid field followed by an invalid one must change nothing."""
+    m = ExperimentMetadata(note='before')
+    with pytest.raises(ValueError, match='branch_order'):
+        m.update_values({'note': 'after', 'branch_order': 'two'})
+    assert m.note == 'before'
+    assert m.branch_order is None
+    assert m.is_dirty() is False
+
+
+def test_experiment_metadata_update_values_rejects_unknown_key_before_type_check() -> None:
+    """Unknown keys raise KeyError from schema validation, before type checks."""
+    m = ExperimentMetadata()
+    with pytest.raises(KeyError):
+        m.update_values({'species': 'rat', 'nope': None})
+    assert m.species == ''
+
+
+def test_experiment_metadata_to_dict_round_trips_through_from_dict() -> None:
+    m = ExperimentMetadata(species='mouse', depth=12.5, branch_order=3, note='n')
+    restored = ExperimentMetadata.from_dict(m.to_dict())
+    assert restored == m
+    assert list(m.to_dict()) == list(EXPERIMENT_METADATA_SCHEMA.field_names())
 
 
 def test_experiment_metadata_from_dict_rejects_invalid_depth() -> None:
@@ -119,11 +232,58 @@ def test_acq_file_list_schema_core_contract_and_unique_names() -> None:
     assert {'name', 'path', 'accept', 'saved'}.issubset(names_set)
 
 
-def test_experiment_metadata_schema_defaults_match_dataclass_defaults() -> None:
+def test_experiment_metadata_schema_defaults_match_model_defaults() -> None:
     metadata = ExperimentMetadata()
     values = metadata.get_values()
     for fs in EXPERIMENT_METADATA_SCHEMA.fields:
         assert fs.default_value == values[fs.name]
+
+
+# Hand-written schema as it existed before EXPERIMENT_METADATA_SCHEMA was derived
+# from the pydantic model, plus ``accepted`` first and ungrouped (schema version 2):
+# (name, display_name, value_type, default, group, description).
+_EXPECTED_EXPERIMENT_SCHEMA_FIELDS = (
+    (
+        'accepted',
+        'Accepted',
+        'bool',
+        True,
+        None,
+        "User's decision to include this acquisition file in downstream analysis.",
+    ),
+    ('species', 'Species', 'str', '', 'Animal', 'Animal species (e.g., mouse, rat).'),
+    ('sex', 'Sex', 'str', '', 'Animal', 'Biological sex or experimental sex label.'),
+    ('genotype', 'Genotype', 'str', '', 'Animal', 'Genotype or strain label.'),
+    ('age', 'Age', 'str', '', 'Animal', 'Animal age label (e.g., P30, 8 weeks).'),
+    ('region', 'Region', 'str', '', 'Sample', 'Brain region or anatomical location.'),
+    ('cell_type', 'Cell type', 'str', '', 'Sample', 'Type of cell or vessel being imaged.'),
+    ('depth', 'Depth', 'float', None, 'Sample', 'Imaging depth in micrometers.'),
+    ('branch_order', 'Branch order', 'int', None, 'Sample', 'Branch order for vascular structures.'),
+    ('direction', 'Direction', 'str', '', 'Sample', 'Flow direction or vessel orientation.'),
+    ('condition', 'Condition', 'str', '', 'Experiment', 'Experimental condition or treatment.'),
+    ('condition2', 'Condition 2', 'str', '', 'Experiment', 'Second condition field.'),
+    ('treatment', 'Treatment', 'str', '', 'Experiment', 'Treatment applied.'),
+    ('treatment2', 'Treatment 2', 'str', '', 'Experiment', 'Second treatment field.'),
+    ('date', 'Date', 'str', '', 'Experiment', 'User-editable date (e.g., experiment date).'),
+    ('note', 'Note', 'str', '', 'Notes', 'Free-form notes or comments.'),
+)
+
+
+def test_experiment_metadata_schema_is_derived_from_model() -> None:
+    """The derived schema must equal the former hand-written schema."""
+    assert EXPERIMENT_METADATA_SCHEMA.schema_id == 'experiment_metadata'
+    assert EXPERIMENT_METADATA_SCHEMA.version == 2
+    actual = tuple(
+        (fs.name, fs.display_name, fs.value_type.value, fs.default_value, fs.group, fs.description)
+        for fs in EXPERIMENT_METADATA_SCHEMA.fields
+    )
+    assert actual == _EXPECTED_EXPERIMENT_SCHEMA_FIELDS
+    for fs in EXPERIMENT_METADATA_SCHEMA.fields:
+        assert fs.editable is True
+        assert fs.visible is True
+        assert fs.unit is None
+        assert fs.required is False
+    assert tuple(ExperimentMetadata.model_fields) == EXPERIMENT_METADATA_SCHEMA.field_names()
 
 
 def test_image_header_with_coerced_physical_calibration_normalizes_invalid_units() -> None:
@@ -317,3 +477,32 @@ def test_reference_image_metadata_rejects_edits() -> None:
     section = ReferenceImageMetadata.from_reference_image(ref)
     with pytest.raises(ValueError, match='not editable'):
         section.update_values({'physical_unit_x': 0.5})
+
+
+def test_experiment_metadata_accepted_defaults_true_and_is_editable() -> None:
+    metadata = ExperimentMetadata()
+    field = {fs.name: fs for fs in EXPERIMENT_METADATA_SCHEMA.fields}['accepted']
+
+    assert metadata.accepted is True
+    assert field.value_type is ValueType.BOOL
+    assert field.editable is True
+
+
+def test_experiment_metadata_from_dict_false_is_clean() -> None:
+    metadata = ExperimentMetadata.from_dict({'accepted': False})
+
+    assert metadata.accepted is False
+    assert metadata.is_dirty() is False
+    assert metadata.to_dict()['accepted'] is False
+
+
+def test_experiment_metadata_mixed_patch_with_invalid_acceptance_is_atomic() -> None:
+    """A valid note followed by invalid acceptance must leave no untracked edit."""
+    metadata = ExperimentMetadata()
+
+    with pytest.raises(ValueError, match='accepted'):
+        metadata.update_values({'note': 'motion artifact', 'accepted': 'false'})
+
+    assert metadata.note == ''
+    assert metadata.accepted is True
+    assert metadata.is_dirty() is False

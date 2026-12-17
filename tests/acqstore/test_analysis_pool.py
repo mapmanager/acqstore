@@ -273,34 +273,62 @@ def test_velocity_analysis_pool_to_csv(tmp_path: Path) -> None:
     assert loaded.loc[0, "roi_id"] == 1
 
 
-class _StringlyMetadataFakeAcqImage(_PoolFakeAcqImage):
-    """AcqImage-like object whose metadata mimics stringly typed sidecar JSON."""
+class _MissingNumericMetadataFakeAcqImage(_PoolFakeAcqImage):
+    """AcqImage-like object whose numeric metadata is unset (``None``)."""
 
     def __init__(self, path: str) -> None:
         super().__init__(path)
-        self._experimental_metadata = ExperimentMetadata.from_dict(
-            {
-                "genotype": "wt",
-                "age": "P30",
-                "sex": "F",
-                "branch_order": "2",
-                "direction": "upstream",
-                "depth": "45",
-                "note": "good quality",
-            }
-        )
+        self._experimental_metadata = ExperimentMetadata(genotype="wt")
 
 
-def test_velocity_analysis_pool_coerces_stringly_experiment_metadata_dtypes(
+def test_velocity_analysis_pool_exposes_nullable_numeric_metadata_dtypes(
     tmp_path: Path,
 ) -> None:
-    """Pool rebuild should expose nullable numeric dtypes for coerced metadata."""
+    """Pool rebuild should expose nullable numeric dtypes for typed metadata."""
     file_path = tmp_path / "sample.tif"
     file_path.write_text("")
-    images = AcqImageList(str(file_path), file_factory=_StringlyMetadataFakeAcqImage)
+    missing_path = tmp_path / "missing.tif"
+    missing_path.write_text("")
+
+    def factory(path: str) -> _PoolFakeAcqImage:
+        if Path(path).name == missing_path.name:
+            return _MissingNumericMetadataFakeAcqImage(path)
+        return _PoolFakeAcqImage(path)
+
+    images = AcqImageList(str(tmp_path), file_factory=factory)
     df = images.velocity_analysis_pool.get_dataframe()
+    present = df[df["name"] == "sample.tif"]
+    missing = df[df["name"] == "missing.tif"]
 
     assert str(df["branch_order"].dtype) == "Int64"
     assert str(df["depth"].dtype) == "Float64"
-    assert df.loc[0, "branch_order"] == 2
-    assert df.loc[0, "depth"] == 45.0
+    assert not present.empty and not missing.empty
+    assert (present["branch_order"] == 2).all()
+    assert (present["depth"] == 45.0).all()
+    assert missing["branch_order"].isna().all()
+    assert missing["depth"].isna().all()
+
+
+def test_pool_accept_column_reflects_rejected_metadata_without_extra_column(
+    tmp_path: Path,
+) -> None:
+    """Pools keep one file-level ``accept`` column derived from metadata."""
+    import numpy as np
+    import tifffile
+
+    from acqstore.acq_image.acq_image import AcqImage
+    from acqstore.acq_image.roi import RectRoiBounds
+
+    path = tmp_path / "rejected.tif"
+    tifffile.imwrite(path, np.zeros((10, 20), dtype=np.uint8))
+    source = AcqImage(str(path))
+    source.rois.create_rect_roi(RectRoiBounds(1, 6, 2, 10), name="roi")
+    source.apply_metadata_patch("experiment_metadata", {"accepted": False})
+    source.save()
+
+    images = AcqImageList(str(tmp_path))
+    df = images.velocity_analysis_pool.get_dataframe()
+
+    assert not df.empty
+    assert (df["accept"] == False).all()  # noqa: E712 - pandas elementwise compare
+    assert "accepted" not in df.columns

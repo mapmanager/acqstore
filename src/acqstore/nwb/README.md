@@ -1,6 +1,6 @@
 # AcqStore NWB import/export
 
-This folder documents AcqStore's optional local and read-only remote NWB support. The implementation
+This folder documents AcqStore's local NWB support and its optional read-only remote NWB support. The implementation
 lives in `src/acqstore/nwb_io.py`; NWB-specific pixel loading lives in
 `src/acqstore/acq_image/file_loaders/nwb_file_loader.py`.
 
@@ -38,34 +38,27 @@ reusable AcqStore JSON should remain in NWB scratch or move to a small NWB
 extension/LabMetaData representation; current NWB guidance treats scratch as
 non-standard exploratory storage even though PyNWB validates it.
 
-## Optional installation
+## Installation
 
-PyNWB is optional. Normal AcqStore imports do not require it.
+PyNWB and `hdmf-zarr` are required AcqStore dependencies, so local NWB support
+is installed by a plain `uv sync`. They are imported lazily, only when an NWB
+API is used, so `import acqstore` stays fast.
 
-From the AcqStore repository:
-
-```bash
-uv sync --extra nwb
-```
-
-On macOS the same command is used; no platform-specific switch is required.
 Run scripts that use NWB with:
 
 ```bash
-uv run --extra nwb python scripts/nwb/your_script.py
+uv run python scripts/nwb/your_script.py
 ```
 
-Calling an NWB API without the optional dependency installed raises an
-`ImportError` with the installation command.
-
-For read-only HTTP/DANDI streaming, install the separate remote extra:
+For read-only HTTP/DANDI streaming, install the remote extra, which adds only
+`remfile`:
 
 ```bash
 uv sync --extra nwb-remote
 ```
 
-This includes local NWB support and `remfile`. It does not install the DANDI
-client and does not require a DANDI API key for public assets.
+It does not install the DANDI client and does not require a DANDI API key for
+public assets.
 
 ## Canonical module API
 
@@ -227,10 +220,10 @@ separate design.
 
 ## Tests
 
-Run NWB-specific tests with the optional dependency enabled:
+NWB tests run as part of the normal suite:
 
 ```bash
-uv run --extra nwb pytest tests/acqstore/nwb/ -v
+uv run pytest tests/acqstore/nwb/ tests/acqstore/io/nwb/ -v
 ```
 
 Remote tests and the hard-coded public demonstration use:
@@ -240,7 +233,7 @@ uv run --extra nwb-remote pytest tests/acqstore/nwb/ -v
 uv run --extra nwb-remote python scripts/nwb/try_nwb_remote.py
 ```
 
-Regenerate the lock file after changing the optional dependency declaration:
+Regenerate the lock file after changing the dependency declarations:
 
 ```bash
 uv lock
@@ -251,15 +244,16 @@ uv lock
 PyNWB validation:
 
 ```bash
-uv run --extra nwb pynwb-validate path/to/file.nwb
+uv run pynwb-validate path/to/file.nwb
 ```
 
 A successful validation prints `no errors found`.
 
-For the broader NWB Inspector checks recommended by DANDI:
+For the broader NWB Inspector checks recommended by DANDI (NWB Inspector is in
+the `dev` dependency group, installed by `uv sync` in this repository):
 
 ```bash
-uv run --extra nwb nwbinspector path/to/file.nwb
+uv run nwbinspector path/to/file.nwb
 ```
 
 NWB Inspector includes schema validation unless `--skip-validate` is supplied

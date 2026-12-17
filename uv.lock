@@ -20,6 +20,7 @@ source = { editable = "." }
 dependencies = [
     { name = "bioio-ome-zarr" },
     { name = "czifile" },
+    { name = "hdmf-zarr" },
     { name = "jsonschema" },
     { name = "nd2" },
     { name = "numpy" },
@@ -30,6 +31,7 @@ dependencies = [
     { name = "pooch" },
     { name = "pyabf" },
     { name = "pydantic" },
+    { name = "pynwb" },
     { name = "s3fs" },
     { name = "scikit-image" },
     { name = "scipy" },
@@ -39,19 +41,13 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-nwb = [
-    { name = "hdmf-zarr" },
-    { name = "nwbinspector" },
-    { name = "pynwb" },
-]
 nwb-remote = [
-    { name = "nwbinspector" },
-    { name = "pynwb" },
     { name = "remfile" },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "nwbinspector" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
@@ -70,12 +66,10 @@ docs = [
 requires-dist = [
     { name = "bioio-ome-zarr", specifier = ">=3.5.1" },
     { name = "czifile", specifier = ">=2026.4.11" },
-    { name = "hdmf-zarr", marker = "extra == 'nwb'", specifier = ">=0.14.0,<0.15" },
+    { name = "hdmf-zarr", specifier = ">=0.14.0,<0.15" },
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "nd2", specifier = ">=0.11.3" },
     { name = "numpy", specifier = ">=2.4.4" },
-    { name = "nwbinspector", marker = "extra == 'nwb'", specifier = ">=0.7.2" },
-    { name = "nwbinspector", marker = "extra == 'nwb-remote'", specifier = ">=0.7.2" },
     { name = "oirfile", specifier = ">=2026.7.10,<2026.8" },
     { name = "pandas", specifier = ">=3.0.2" },
     { name = "platformdirs", specifier = ">=4.9.6" },
@@ -83,8 +77,7 @@ requires-dist = [
     { name = "pooch", specifier = ">=1.9.0" },
     { name = "pyabf", specifier = ">=2.3.8" },
     { name = "pydantic", specifier = ">=2.0" },
-    { name = "pynwb", marker = "extra == 'nwb'", specifier = ">=4.2.0,<5" },
-    { name = "pynwb", marker = "extra == 'nwb-remote'", specifier = ">=4.1.0,<5" },
+    { name = "pynwb", specifier = ">=4.2.0,<5" },
     { name = "remfile", marker = "extra == 'nwb-remote'", specifier = ">=0.1.13,<0.2" },
     { name = "s3fs", specifier = ">=2026.6.0" },
     { name = "scikit-image", specifier = ">=0.24.0" },
@@ -93,10 +86,11 @@ requires-dist = [
     { name = "tifffile", specifier = ">=2026.4.11" },
     { name = "zarr", specifier = ">=3.4.0,<4" },
 ]
-provides-extras = ["nwb", "nwb-remote"]
+provides-extras = ["nwb-remote"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "nwbinspector", specifier = ">=0.7.2" },
     { name = "pytest", specifier = ">=8.4.2" },
     { name = "pytest-cov", specifier = ">=7.0.0" },
     { name = "ruff", specifier = ">=0.15.11" },

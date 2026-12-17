@@ -11,7 +11,10 @@ Import a **kymflow v1 saved folder** into a **new AcqStore runtime folder**
 
 1. Read the v1 source folder (never modify it).
 2. File-copy only `*.tif` and sibling Olympus `*.txt` into a pristine destination.
-3. Map v1 ROIs / velocity / events into current AcqStore objects.
+3. Map v1 ROIs / velocity / events into current AcqStore objects. Loose v1
+   `experiment_metadata` values (null strings, blank or string numbers) are
+   converted by `map_v1_experiment_metadata` and applied in one patch together
+   with the flow-analysis `accepted` flag (missing flag: warn, default `True`).
 4. Persist with `AcqImage.save()` (sidecars + analysis CSVs).
 
 Does **not** copy v1 `stem.json` or `flow-analysis/` into the destination.
@@ -21,8 +24,11 @@ Those are read from the source only.
 
 - Discover all `*.tif` under the source (no manifest CSV subset).
 - Default ROI mode: **first** = `min(roi_id)`; other ROIs skipped.
-- Missing velocity/events for the selected ROI: **report and skip** that part
-  (warnings; does not fail dry-run by itself).
+- Missing velocity for the selected ROI: **report and skip** velocity
+  (warning; does not fail dry-run by itself).
+- Selected-ROI events are validated in dry-run and in the real import. Any
+  event that cannot be mapped, or events present while velocity is missing,
+  is a per-file **error** (`Failed event import ...`), which fails the run.
 - Destination must be new (refuse if path already exists).
 - When `destination_dir` is omitted, auto-name:
   `{source.name}-acqstore-YYYYMMDD-HHMMSS` beside the source folder.
@@ -49,9 +55,16 @@ Fails when any of:
 
 - zero `*.tif` discovered
 - destination path already exists
-- any per-file `errors` (e.g. missing stem JSON, no ROIs)
+- any per-file `errors` (e.g. missing stem JSON, no ROIs, invalid v1
+  `experiment_metadata` or flow-analysis `accepted` flag, unmappable
+  selected-ROI events, selected-ROI events without velocity)
 
-Warnings alone (missing velocity/events, missing txt) do **not** fail dry-run.
+v1 metadata and the `accepted` flag are mapped and validated against the strict
+`ExperimentMetadata` model during planning, so dry-run catches them and a real
+run fails that file before copying it.
+
+Warnings alone (missing velocity, missing flow-analysis JSON, missing txt) do
+**not** fail dry-run.
 
 ### Options (first cut)
 
@@ -70,7 +83,7 @@ Relative tree mirrors the source TIFF hierarchy. For each `foo.tif`:
 
 - `foo.tif` (copied)
 - `foo.txt` (copied when present)
-- `foo.tif.json` (AcqStore sidecar: metadata, accept, ROIs, analysis summaries)
+- `foo.tif.json` (AcqStore sidecar: experiment metadata including `accepted`, ROIs, analysis summaries)
 - `foo.tif.radon_velocity.csv` (when velocity imported)
 - `foo.tif.event.csv` (when events imported)
 
@@ -100,5 +113,7 @@ From the `acqstore` repo root:
 uv run python src/acqstore/acq_image/io/kymflow_v1/import_folder.py
 ```
 
-Always runs **dry-run first**. Only if `succeeded` is true does it run the real
-save-as into the same auto destination. Progress lines print via `on_progress`.
+The source folder is hard-coded as `SRC` in the `__main__` block; edit it
+before running. Always runs **dry-run first**. Only if `succeeded` is true does
+it run the real save-as into the same auto destination. Progress lines print
+via `on_progress`.

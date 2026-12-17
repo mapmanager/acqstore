@@ -339,3 +339,17 @@ def test_collection_saved_file_passes_pynwb_validation(tmp_path: Path) -> None:
     save_nwb_collection(collection, path)
 
     assert validate(path=path) == []
+
+
+def test_collection_members_keep_independent_acceptance(tmp_path: Path) -> None:
+    """Each member's acceptance round-trips independently."""
+    kept = _make_image(axes=("Y", "X"), shape=(8, 12), source_id="kept")
+    rejected = _make_image(axes=("Y", "X"), shape=(8, 12), source_id="rejected")
+    rejected.apply_metadata_patch("experiment_metadata", {"accepted": False})
+    path = tmp_path / "acceptance.nwb"
+
+    save_nwb_collection(_make_collection([kept, rejected]), path)
+    loaded = {member.name: member for member in load_nwb_collection(path)}
+
+    assert loaded[kept.name].get_metadata_section("experiment_metadata").accepted is True
+    assert loaded[rejected.name].get_metadata_section("experiment_metadata").accepted is False

@@ -402,3 +402,72 @@ def test_export_exposes_standard_images_and_acqstore_round_trip_metadata(
     table = restored.analysis_set.get_required(source_analysis.key).result.table
     assert table is not None
     pd.testing.assert_frame_equal(table.reset_index(drop=True), expected)
+
+
+def test_rejected_acceptance_round_trips_through_native_nwb(tmp_path: Path) -> None:
+    """Acceptance travels only inside the embedded v3 experiment metadata."""
+    original = _make_image(axes=("Y", "X"))
+    original.apply_metadata_patch("experiment_metadata", {"accepted": False})
+    path = tmp_path / "rejected.nwb"
+
+    save_nwb(original, path)
+    loaded = load_nwb(path)
+
+    payload = loaded._build_sidecar_payload()
+    assert payload["version"] == 3
+    assert "accepted" not in payload
+    assert payload["experiment_metadata"]["accepted"] is False
+    assert loaded.get_metadata_section("experiment_metadata").accepted is False
+    assert loaded.get_schema_row()["accept"] is False
+    assert loaded.is_dirty is False
+
+
+def test_stock_nwb_member_defaults_to_accepted(tmp_path: Path) -> None:
+    """Stock NWB members carry no AcqStore payload and open as accepted."""
+    path = tmp_path / "stock-accept.nwb"
+    _write_stock_nwb(path, {"vessel": np.zeros((5, 3), dtype=np.uint16)})
+
+    loaded = load_nwb(path)
+
+    assert loaded.get_metadata_section("experiment_metadata").accepted is True
+    assert loaded.is_dirty is False
+
+
+def test_nwb_backed_acceptance_edit_stays_dirty_when_save_is_rejected(tmp_path: Path) -> None:
+    """In-place NWB save stays unsupported; the edit remains in memory and dirty."""
+    path = tmp_path / "source.nwb"
+    save_nwb(_make_image(axes=("Y", "X")), path)
+    before = path.read_bytes()
+    loaded = load_nwb(path)
+
+    loaded.apply_metadata_patch("experiment_metadata", {"accepted": False})
+    assert loaded.is_dirty is True
+    with pytest.raises(RuntimeError, match="In-place NWB mutation is not supported"):
+        loaded.save()
+
+    assert loaded.is_dirty is True
+    assert loaded.get_metadata_section("experiment_metadata").accepted is False
+    assert path.read_bytes() == before
+
+
+def test_old_v2_embedded_payload_fails_on_load(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An NWB export carrying a v2 AcqImage payload is not reinterpreted."""
+    original = _make_image(axes=("Y", "X"))
+    old_payload = original._build_sidecar_payload()
+    old_payload["version"] = 2
+    old_payload["accepted"] = False
+    old_payload["experiment_metadata"] = {
+        key: value
+        for key, value in old_payload["experiment_metadata"].items()
+        if key != "accepted"
+    }
+    # Write the old shape through the real export path.
+    monkeypatch.setattr(original, "_build_sidecar_payload", lambda: old_payload)
+    path = tmp_path / "old-v2.nwb"
+    save_nwb(original, path)
+
+    with pytest.raises(ValueError, match="Unsupported AcqImage sidecar version 2"):
+        load_nwb(path)

@@ -1,4 +1,9 @@
-"""Tests for AcqImage public accept API and dirty tracking."""
+"""Tests for file acceptance owned by ``experiment_metadata.accepted``.
+
+Acceptance is read with ``get_metadata_section("experiment_metadata")`` and
+edited with ``apply_metadata_patch("experiment_metadata", {"accepted": ...})``.
+The file-list row exposes it as the derived ``accept`` column.
+"""
 
 from __future__ import annotations
 
@@ -12,90 +17,120 @@ import tifffile
 from acqstore.acq_image.acq_image import AcqImage
 from acqstore.schema import ACQ_FILE_LIST_SCHEMA
 
+_SECTION = 'experiment_metadata'
+
 
 def _write_tif(path: Path) -> None:
     tifffile.imwrite(path, np.zeros((10, 20), dtype=np.uint8))
 
 
-def test_accept_getter_defaults_true(tmp_path: Path) -> None:
+def _accepted(acq: AcqImage) -> object:
+    return acq.get_metadata_section(_SECTION).get_values()['accepted']
+
+
+def _new_image(tmp_path: Path) -> AcqImage:
     path = tmp_path / 'sample.tif'
     _write_tif(path)
-    acq = AcqImage(str(path))
-    assert acq.accept is True
+    return AcqImage(str(path))
+
+
+def test_accepted_defaults_true_and_clean(tmp_path: Path) -> None:
+    acq = _new_image(tmp_path)
+
+    assert _accepted(acq) is True
+    assert acq.get_schema_row()['accept'] is True
     assert acq.is_dirty is False
 
 
-def test_set_accept_round_trip_and_noop(tmp_path: Path) -> None:
-    path = tmp_path / 'sample.tif'
-    _write_tif(path)
-    acq = AcqImage(str(path))
+def test_accept_api_is_removed_from_acq_image(tmp_path: Path) -> None:
+    """Acceptance has one owner; AcqImage no longer has a parallel API."""
+    acq = _new_image(tmp_path)
 
-    acq.set_accept(False)
-    assert acq.accept is False
-    assert acq.is_dirty is True
-
-    acq.set_accept(False)
-    assert acq.accept is False
-    assert acq.is_dirty is True
-
-    acq.set_accept(True)
-    assert acq.accept is True
-    assert acq.is_dirty is True
+    for name in ('accept', 'set_accept', '_set_accept', '_accept', '_accept_dirty'):
+        assert not hasattr(acq, name)
 
 
-def test_set_accept_same_as_default_does_not_dirty(tmp_path: Path) -> None:
-    path = tmp_path / 'sample.tif'
-    _write_tif(path)
-    acq = AcqImage(str(path))
-    assert acq.accept is True
+def test_same_value_patch_is_noop(tmp_path: Path) -> None:
+    acq = _new_image(tmp_path)
 
-    acq.set_accept(True)
+    acq.apply_metadata_patch(_SECTION, {'accepted': True})
+
     assert acq.is_dirty is False
 
 
-def test_set_accept_rejects_non_bool(tmp_path: Path) -> None:
-    path = tmp_path / 'sample.tif'
-    _write_tif(path)
-    acq = AcqImage(str(path))
+def test_changed_value_marks_dirty_and_updates_row(tmp_path: Path) -> None:
+    acq = _new_image(tmp_path)
 
-    with pytest.raises(TypeError, match='accept must be bool'):
-        acq.set_accept(0)  # type: ignore[arg-type]
-
-
-def test_set_accept_dirty_cleared_by_save_and_persists(tmp_path: Path) -> None:
-    path = tmp_path / 'sample.tif'
-    _write_tif(path)
-    acq = AcqImage(str(path))
-    acq.set_accept(False)
+    acq.apply_metadata_patch(_SECTION, {'accepted': False})
+    assert _accepted(acq) is False
+    assert acq.get_schema_row()['accept'] is False
+    assert acq.get_schema_row()['saved'] is False
     assert acq.is_dirty is True
+
+    acq.apply_metadata_patch(_SECTION, {'accepted': True})
+    assert _accepted(acq) is True
+    assert acq.is_dirty is True
+
+
+@pytest.mark.parametrize('value', [0, 1, 'false', 'True', None, 1.0])
+def test_non_bool_patch_is_rejected_without_change(tmp_path: Path, value: object) -> None:
+    acq = _new_image(tmp_path)
+
+    with pytest.raises(ValueError, match='accepted'):
+        acq.apply_metadata_patch(_SECTION, {'accepted': value})
+
+    assert _accepted(acq) is True
+    assert acq.is_dirty is False
+
+
+def test_dirty_until_save_and_persisted_only_in_metadata(tmp_path: Path) -> None:
+    acq = _new_image(tmp_path)
+    acq.apply_metadata_patch(_SECTION, {'accepted': False})
 
     acq.save()
+
     assert acq.is_dirty is False
-    assert acq.accept is False
-
-    sidecar = Path(acq.get_sidecar_json_path())
-    payload = json.loads(sidecar.read_text(encoding='utf-8'))
-    assert payload['accepted'] is False
-
-    loaded = AcqImage(str(path))
-    assert loaded.accept is False
-    assert loaded.is_dirty is False
+    payload = json.loads(Path(acq.get_sidecar_json_path()).read_text(encoding='utf-8'))
+    assert 'accepted' not in payload
+    assert payload['experiment_metadata']['accepted'] is False
 
 
-def test_load_sidecar_accepted_false_is_not_dirty(tmp_path: Path) -> None:
-    path = tmp_path / 'sample.tif'
-    _write_tif(path)
-    source = AcqImage(str(path))
-    source.set_accept(False)
+def test_rejected_file_reopens_clean(tmp_path: Path) -> None:
+    source = _new_image(tmp_path)
+    source.apply_metadata_patch(_SECTION, {'accepted': False})
     source.save()
 
-    loaded = AcqImage(str(path))
-    assert loaded.accept is False
-    assert loaded.is_dirty is False
+    loaded = AcqImage(source.path)
+
+    assert _accepted(loaded) is False
     assert loaded.get_schema_row()['accept'] is False
+    assert loaded.is_dirty is False
 
 
-def test_schema_accept_is_editable() -> None:
+def test_second_edit_after_save_is_tracked_and_persisted(tmp_path: Path) -> None:
+    acq = _new_image(tmp_path)
+    acq.apply_metadata_patch(_SECTION, {'accepted': False})
+    acq.save()
+
+    acq.apply_metadata_patch(_SECTION, {'accepted': True})
+    assert acq.is_dirty is True
+    acq.save()
+
+    assert acq.is_dirty is False
+    assert _accepted(AcqImage(acq.path)) is True
+
+
+def test_acceptance_is_independent_of_other_metadata(tmp_path: Path) -> None:
+    acq = _new_image(tmp_path)
+
+    acq.apply_metadata_patch(_SECTION, {'note': 'motion artifact', 'accepted': False})
+
+    values = acq.get_metadata_section(_SECTION).get_values()
+    assert values['note'] == 'motion artifact'
+    assert values['accepted'] is False
+
+
+def test_schema_accept_column_is_editable_bool() -> None:
     fields = {field.name: field for field in ACQ_FILE_LIST_SCHEMA.fields}
     assert fields['accept'].editable is True
     assert fields['accept'].value_type.name == 'BOOL'

@@ -130,3 +130,24 @@ def test_export_writes_empty_summary_date_time_when_absent(
     assert 'acquired' not in summary
     assert summary['dimensions'] == 'Y:32 X:24'
     validate_collection(destination, get_schema_path())
+
+
+def test_export_reports_rejected_acceptance_consistently(
+    tmp_path: Path,
+    make_acq_image: Callable[..., AcqImage],
+    make_acq_image_list: Callable[..., AcqImageList],
+) -> None:
+    """Member summary, acqimage.json and nested metadata agree on rejection."""
+    image = make_acq_image()
+    image.apply_metadata_patch('experiment_metadata', {'accepted': False})
+    destination = tmp_path / 'rejected.ome.zarr'
+
+    AcqStoreOmeZarrCollectionExporter(destination).export(make_acq_image_list(image))
+
+    manifest = json.loads((destination / 'acqstore' / 'collection.json').read_text())
+    member = manifest['members'][0]
+    assert member['summary']['accepted'] is False
+    acqimage = json.loads((destination / member['resources']['acqimage']).read_text())
+    assert acqimage['accepted'] is False
+    assert acqimage['experiment_metadata']['accepted'] is False
+    validate_collection(destination, get_schema_path())

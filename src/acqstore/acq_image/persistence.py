@@ -194,7 +194,7 @@ class NwbPersistence(AcqPersistenceBackend):
             None.
 
         Raises:
-            ImportError: If the optional NWB dependencies are not installed.
+            ImportError: If PyNWB is missing from the environment.
             ValueError: If a manifest-referenced DynamicTable is missing.
         """
         api = _require_nwb_runtime()
@@ -229,20 +229,20 @@ class _NwbRuntimeApi:
 
 
 def _require_nwb_runtime() -> _NwbRuntimeApi:
-    """Import the optional PyNWB runtime dependency lazily.
+    """Import the PyNWB runtime dependency lazily (keeps ``import acqstore`` fast).
 
     Returns:
         Runtime classes needed for lazy NWB table loading.
 
     Raises:
-        ImportError: If AcqStore's optional ``nwb`` extra is not installed.
+        ImportError: If PyNWB is missing from the environment.
     """
     try:
         from pynwb import NWBHDF5IO
     except ImportError as exc:
         raise ImportError(
-            "NWB support requires AcqStore's optional 'nwb' dependencies. "
-            "Install them with: uv sync --extra nwb"
+            "NWB support requires PyNWB, a required AcqStore dependency that "
+            "is missing from this environment. Reinstall with: uv sync"
         ) from exc
     return _NwbRuntimeApi(NWBHDF5IO=NWBHDF5IO)
 

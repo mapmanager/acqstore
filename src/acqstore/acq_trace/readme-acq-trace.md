@@ -172,13 +172,15 @@ This should not reuse `roi_id` for sweep or epoch identifiers.
 <source.abf>.json
 ```
 
-The sidecar currently stores:
+The sidecar (version 2) currently stores:
 
 - `version`
 - `modality`
-- `accepted`
-- `experiment_metadata`
+- `experiment_metadata` (including file acceptance, `experiment_metadata.accepted`)
 - `trace_header_metadata`
+
+Edit acceptance with `trace.experiment_metadata.update_values({"accepted": False})`.
+Sidecars from earlier versions are ignored with a warning.
 
 It intentionally does not store image-only fields such as ROIs, image contrast, or image header metadata.
 

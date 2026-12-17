@@ -240,3 +240,48 @@ def test_ome_zarr_invalid_scale_fails_fast(tmp_path: Path, make_pixels: Callable
 
     with pytest.raises(ValueError, match='Physical scale'):
         read_acq_pixels_ome_zarr(path, lazy=False)
+
+
+def _rejected_native_store(tmp_path: Path) -> Path:
+    """Save a rejected in-memory acquisition as a native ``.cs.ome.zarr`` store."""
+    acq = AcqImage.from_array(
+        np.zeros((6, 4), dtype=np.uint16),
+        axes=('Y', 'X'),
+        source_id='kymograph.tif',
+    )
+    acq.apply_metadata_patch('experiment_metadata', {'accepted': False})
+    path = tmp_path / 'rejected.cs.ome.zarr'
+    acq.save_native_zarr(path)
+    assert acq.is_dirty is False
+    return path
+
+
+def test_native_zarr_round_trips_rejected_acceptance(tmp_path: Path) -> None:
+    """Embedded native state stores acceptance only under experiment metadata."""
+    import json
+
+    path = _rejected_native_store(tmp_path)
+
+    payload = json.loads((path / 'acqstore' / 'acq_image.json').read_text(encoding='utf-8'))
+    assert payload['version'] == 3
+    assert 'accepted' not in payload
+    assert payload['experiment_metadata']['accepted'] is False
+    loaded = AcqImage(str(path))
+    assert loaded.get_metadata_section('experiment_metadata').accepted is False
+    assert loaded.get_schema_row()['accept'] is False
+    assert loaded.is_dirty is False
+
+
+def test_native_zarr_rejects_old_v2_embedded_payload(tmp_path: Path) -> None:
+    """Native stores fail fast on an old embedded payload; no reinterpretation."""
+    import json
+
+    path = _rejected_native_store(tmp_path)
+    sidecar = path / 'acqstore' / 'acq_image.json'
+    payload = json.loads(sidecar.read_text(encoding='utf-8'))
+    payload['version'] = 2
+    payload['accepted'] = False
+    sidecar.write_text(json.dumps(payload), encoding='utf-8')
+
+    with pytest.raises(ValueError, match='Unsupported AcqImage sidecar version 2'):
+        AcqImage(str(path))

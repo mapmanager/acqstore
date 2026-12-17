@@ -33,7 +33,8 @@ def test_acq_trace_constructs_from_abf_and_exposes_header() -> None:
     assert trace.path == str(ABF_0016)
     assert trace.name == '2021_07_20_0016.abf'
     assert trace.file_id == str(ABF_0016)
-    assert trace.accepted is True
+    assert trace.experiment_metadata.accepted is True
+    assert not hasattr(trace, 'accepted')
     assert trace.is_dirty is False
     assert isinstance(trace.experiment_metadata, ExperimentMetadata)
     assert trace.get_trace_header().num_sweeps == 17
@@ -42,13 +43,14 @@ def test_acq_trace_constructs_from_abf_and_exposes_header() -> None:
 
 @requires_abf
 def test_acq_trace_preserves_constructor_state() -> None:
-    """AcqTrace should preserve accepted state and provided metadata object."""
-    metadata = ExperimentMetadata(species='mouse', condition='test')
+    """AcqTrace should keep the provided metadata object, including acceptance."""
+    metadata = ExperimentMetadata(species='mouse', condition='test', accepted=False)
 
-    trace = AcqTrace(ABF_0016, accepted=False, experiment_metadata=metadata)
+    trace = AcqTrace(ABF_0016, experiment_metadata=metadata)
 
-    assert trace.accepted is False
     assert trace.experiment_metadata is metadata
+    assert trace.experiment_metadata.accepted is False
+    assert trace.to_summary_dict()['accepted'] is False
     assert trace.experiment_metadata.species == 'mouse'
     assert trace.experiment_metadata.condition == 'test'
 
@@ -185,13 +187,13 @@ def test_acq_trace_sidecar_round_trips_metadata_and_acceptance(tmp_path: Path) -
     """AcqTrace should save and reload trace-specific sidecar JSON."""
     abf_path = tmp_path / ABF_0016.name
     abf_path.write_bytes(ABF_0016.read_bytes())
-    metadata = ExperimentMetadata(species='mouse', condition='baseline')
-    trace = AcqTrace(abf_path, accepted=False, experiment_metadata=metadata)
+    metadata = ExperimentMetadata(species='mouse', condition='baseline', accepted=False)
+    trace = AcqTrace(abf_path, experiment_metadata=metadata)
 
     trace.save()
     reloaded = AcqTrace(abf_path)
 
-    assert reloaded.accepted is False
+    assert reloaded.experiment_metadata.accepted is False
     assert reloaded.experiment_metadata.species == 'mouse'
     assert reloaded.experiment_metadata.condition == 'baseline'
     assert reloaded.is_dirty is False
@@ -207,15 +209,10 @@ def test_acq_trace_sidecar_json_contains_trace_fields_only(tmp_path: Path) -> No
     trace.save()
     payload = json.loads(Path(trace.get_sidecar_json_path()).read_text())
 
-    assert payload['version'] == 1
+    assert set(payload) == {'version', 'modality', 'experiment_metadata', 'trace_header_metadata'}
+    assert payload['version'] == 2
     assert payload['modality'] == 'trace'
-    assert payload['accepted'] is True
-    assert 'experiment_metadata' in payload
-    assert 'trace_header_metadata' in payload
-    assert 'rois' not in payload
-    assert 'image_header_metadata' not in payload
-    assert 'image_contrast' not in payload
-    assert 'analysis' not in payload
+    assert payload['experiment_metadata']['accepted'] is True
 
 
 @requires_abf
@@ -227,7 +224,7 @@ def test_acq_trace_ignores_invalid_sidecar_with_warning(tmp_path: Path) -> None:
 
     trace = AcqTrace(abf_path)
 
-    assert trace.accepted is True
+    assert trace.experiment_metadata.accepted is True
     assert trace.experiment_metadata.species == ''
 
 
@@ -325,3 +322,46 @@ def test_sweep_data_as_dataframe_fills_missing_command_with_nan() -> None:
 
     assert df.columns.tolist() == ['time_sec', 'value', 'command', 'epoch']
     assert df['command'].isna().all()
+
+
+@requires_abf
+def test_acq_trace_acceptance_patch_is_dirty_tracked_until_save(tmp_path: Path) -> None:
+    """Acceptance edits on a trace are dirty-tracked (they were not before v2)."""
+    abf_path = tmp_path / ABF_0016.name
+    abf_path.write_bytes(ABF_0016.read_bytes())
+    trace = AcqTrace(abf_path)
+
+    trace.experiment_metadata.update_values({'accepted': False})
+    assert trace.is_dirty is True
+    assert trace.to_summary_dict()['accepted'] is False
+    assert trace.to_summary_dict()['is_dirty'] is True
+
+    trace.save()
+    assert trace.is_dirty is False
+    assert AcqTrace(abf_path).experiment_metadata.accepted is False
+
+
+@requires_abf
+def test_acq_trace_ignores_old_v1_sidecar_with_warning(tmp_path: Path, caplog) -> None:
+    """A valid v1 trace sidecar is not reinterpreted as current."""
+    abf_path = tmp_path / ABF_0016.name
+    abf_path.write_bytes(ABF_0016.read_bytes())
+    Path(f'{abf_path}.json').write_text(
+        json.dumps(
+            {
+                'version': 1,
+                'modality': 'trace',
+                'accepted': False,
+                'experiment_metadata': {'species': 'mouse'},
+                'trace_header_metadata': {},
+            }
+        ),
+        encoding='utf-8',
+    )
+
+    with caplog.at_level('WARNING'):
+        trace = AcqTrace(abf_path)
+
+    assert trace.experiment_metadata.accepted is True
+    assert trace.experiment_metadata.species == ''
+    assert any('Unsupported AcqTrace sidecar version 1' in r.message for r in caplog.records)

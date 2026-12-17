@@ -127,8 +127,9 @@ my_file.tif.diameter.csv
 my_file.tif.sum_intensity.csv
 ```
 
-The JSON sidecar stores accept/reject state, experimental metadata, image header
-calibration, ROIs, detection parameters, and analysis summaries. CSV files store
+The JSON sidecar stores experimental metadata (including the file's
+accept/reject state, `experiment_metadata.accepted`), image header calibration,
+ROIs, detection parameters, and analysis summaries. CSV files store
 tabular outputs for analyses that export tables.
 
 Reloading an `AcqImage` from the same path restores sidecar state when present.

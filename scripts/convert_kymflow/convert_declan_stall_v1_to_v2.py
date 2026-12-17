@@ -6,7 +6,7 @@ are hard-coded below (no CLI). ``SRC_V1`` is read-only; writes go only to
 
 Pass plan:
   0 - Mirror raw ``*.tif`` and Olympus ``*.txt`` (same relative hierarchy)
-  1 - Sidecar shell: experiment metadata + accepted -> ``*.tif.json`` via AcqImage.save()
+  1 - Sidecar shell: experiment metadata (incl. accepted) -> ``*.tif.json`` via AcqImage.save()
   2 - ROIs (``TRANSFER_ROI_ID`` only; drops other v1 ROIs)
   3 - Velocity analysis for ``TRANSFER_ROI_ID`` only (no Radon re-run)
   4 - Event analysis for ``TRANSFER_ROI_ID`` only
@@ -268,8 +268,8 @@ def pass1_sidecar_shell(rel_tif_paths: list[str]) -> dict[str, int]:
 
     For each destination TIFF:
       - load with current ``AcqImage`` (no analysis tables)
-      - apply ``experiment_metadata`` from v1 ``<stem>.json``
-      - set file-level accept from v1 ``flow-analysis/*_kymanalysis.json``
+      - apply ``experiment_metadata`` from v1 ``<stem>.json`` plus
+        ``accepted`` from v1 ``flow-analysis/*_kymanalysis.json`` in one patch
       - ``save()`` so current code writes ``<stem>.tif.json``
 
     ROIs and analysis remain empty in this pass.
@@ -281,6 +281,7 @@ def pass1_sidecar_shell(rel_tif_paths: list[str]) -> dict[str, int]:
         Counts: ``saved``, ``errors``.
     """
     from acqstore.acq_image.acq_image import AcqImage
+    from acqstore.acq_image.io.kymflow_v1.map import map_v1_experiment_metadata
 
     counts = {"saved": 0, "errors": 0}
     for rel in rel_tif_paths:
@@ -291,7 +292,9 @@ def pass1_sidecar_shell(rel_tif_paths: list[str]) -> dict[str, int]:
                     f"Missing dst tif (run Pass 0 first): {dst_tif}"
                 )
 
-            experiment_metadata = _load_v1_experiment_metadata(rel)
+            experiment_metadata = map_v1_experiment_metadata(
+                _load_v1_experiment_metadata(rel)
+            )
             accepted = _load_v1_file_accepted(rel)
 
             acq_image = AcqImage(
@@ -299,13 +302,11 @@ def pass1_sidecar_shell(rel_tif_paths: list[str]) -> dict[str, int]:
                 load_images=False,
                 load_analysis_csv=False,
             )
-            if experiment_metadata:
-                acq_image.apply_metadata_patch(
-                    "experiment_metadata",
-                    experiment_metadata,
-                )
-            # No public setter yet; tests and this converter set the private flag.
-            acq_image._accept = accepted
+            # One patch owns all file metadata; the flow-analysis flag wins.
+            acq_image.apply_metadata_patch(
+                "experiment_metadata",
+                {**experiment_metadata, "accepted": accepted},
+            )
             acq_image.save()
             counts["saved"] += 1
             print(

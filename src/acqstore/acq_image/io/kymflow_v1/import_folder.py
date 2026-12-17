@@ -12,6 +12,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from acqstore.acq_image.metadata import ExperimentMetadata
 from acqstore.acq_image.io.kymflow_v1.discover import (
     destination_tif_path,
     discover_rel_tif_paths,
@@ -25,6 +26,7 @@ from acqstore.acq_image.io.kymflow_v1.map import (
     map_flow_csv_to_radon_tables,
     map_v1_event_to_x_interval,
     map_v1_event_type,
+    map_v1_experiment_metadata,
     map_v1_roi_to_rect,
     rect_roi_sidecar_dict,
     select_roi_ids,
@@ -366,6 +368,48 @@ def _validate_selected_roi_events(
     status.imported_events = event_count > 0 and status.imported_velocity
 
 
+def _build_metadata_patch(source: Path, rel_tif: str) -> tuple[dict[str, object], bool]:
+    """Build the validated ``experiment_metadata`` patch for one v1 file.
+
+    Maps loose v1 stem metadata with :func:`map_v1_experiment_metadata`, adds
+    the flow-analysis ``accepted`` flag (``True`` when the flow-analysis JSON
+    is missing), and validates the result against the strict
+    :class:`ExperimentMetadata` model. Dry-run and the real import share this,
+    so invalid metadata fails dry-run instead of failing after files are
+    copied.
+
+    Args:
+        source: Read-only kymflow v1 folder.
+        rel_tif: Relative TIFF path.
+
+    Returns:
+        ``(patch, accepted_defaulted)``: the patch to apply with
+        ``apply_metadata_patch``, and whether ``accepted`` defaulted to
+        ``True`` because no flow-analysis flag was found.
+
+    Raises:
+        ValueError: If v1 metadata or the ``accepted`` flag is invalid. The
+            message names ``rel_tif``.
+    """
+    try:
+        experiment_metadata = map_v1_experiment_metadata(
+            v1_read.load_experiment_metadata(source, rel_tif)
+        )
+        accepted = v1_read.load_file_accepted(source, rel_tif)
+        accepted_defaulted = accepted is None
+        # ``accepted`` comes last so the v1 flow-analysis flag wins over any
+        # stray ``accepted`` key in the v1 stem metadata.
+        patch = {
+            **experiment_metadata,
+            "accepted": True if accepted is None else accepted,
+        }
+        # Full strict validation, including unknown keys, without an AcqImage.
+        ExperimentMetadata.from_dict(patch)
+    except ValueError as exc:
+        raise ValueError(f"Invalid v1 metadata for {rel_tif}: {exc}") from exc
+    return patch, accepted_defaulted
+
+
 def _fill_roi_and_analysis_plan(
     source: Path,
     rel_tif: str,
@@ -379,6 +423,18 @@ def _fill_roi_and_analysis_plan(
     if not status.has_stem_json:
         status.errors.append(f"Missing v1 stem JSON for {rel_tif}")
         return
+
+    # Record a metadata error but keep planning, so one dry-run reports every
+    # problem in the file.
+    try:
+        _patch, accepted_defaulted = _build_metadata_patch(source, rel_tif)
+    except ValueError as exc:
+        status.errors.append(str(exc))
+    else:
+        if accepted_defaulted:
+            status.warnings.append(
+                f"No flow-analysis accepted flag for {rel_tif}; defaulting accepted=True"
+            )
 
     raw_rois = v1_read.load_rois_raw(source, rel_tif)
     mapped = [map_v1_roi_to_rect(raw) for raw in raw_rois]
@@ -493,13 +549,8 @@ def _convert_and_save(
     )
 
     dst_tif = destination_tif_path(destination, rel_tif)
-    experiment_metadata = v1_read.load_experiment_metadata(source, rel_tif)
-    accepted = v1_read.load_file_accepted(source, rel_tif)
-    if accepted is None:
-        status.warnings.append(
-            f"No flow-analysis accepted flag for {rel_tif}; defaulting accepted=True"
-        )
-        accepted = True
+    # Already validated (and any default warned about) by the plan step.
+    metadata_patch, _accepted_defaulted = _build_metadata_patch(source, rel_tif)
 
     raw_rois = v1_read.load_rois_raw(source, rel_tif)
     mapped_by_id = {
@@ -520,9 +571,8 @@ def _convert_and_save(
         load_images=False,
         load_analysis_csv=False,
     )
-    if experiment_metadata:
-        acq_image.apply_metadata_patch("experiment_metadata", experiment_metadata)
-    acq_image._set_accept(bool(accepted), mark_dirty=False)
+    # One patch owns all file metadata, including ``accepted``.
+    acq_image.apply_metadata_patch("experiment_metadata", metadata_patch)
 
     acq_image.rois.from_list(
         [rect_roi_sidecar_dict(item) for item in selected_rois]

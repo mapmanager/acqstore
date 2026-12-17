@@ -74,10 +74,12 @@ class _FakeMetadata:
         genotype: str = 'wt',
         condition: str = '',
         treatment: str = '',
+        accepted: bool = True,
     ) -> None:
         self.genotype = genotype
         self.condition = condition
         self.treatment = treatment
+        self.accepted = accepted
 
     def is_dirty(self) -> bool:
         """Return clean state for tests."""
@@ -120,8 +122,6 @@ def _make_acq_image(path: Path, *, with_analysis: bool = True) -> AcqImage:
     acq_image.path = str(path.resolve())
     acq_image._file_id = acq_image.path
     acq_image._display_name = None
-    acq_image._accept = True
-    acq_image._accept_dirty = False
     acq_image._pixels = None
     acq_image._images = _FakeImages(num_channels=2, path=str(path.resolve()))
     acq_image._experimental_metadata = _FakeMetadata(genotype='wt', condition='control')

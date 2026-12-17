@@ -42,7 +42,6 @@ def test_save_writes_expected_top_level_contract(tmp_path: Path) -> None:
     sidecar = Path(acq.get_sidecar_json_path())
     payload = json.loads(sidecar.read_text(encoding='utf-8'))
     assert set(payload.keys()) == {
-        'accepted',
         'analysis',
         'experiment_metadata',
         'image_contrast',
@@ -50,7 +49,8 @@ def test_save_writes_expected_top_level_contract(tmp_path: Path) -> None:
         'rois',
         'version',
     }
-    assert payload['version'] == 2
+    assert payload['version'] == 3
+    assert payload['experiment_metadata']['accepted'] is True
     assert isinstance(payload['rois'], list)
     assert payload['experiment_metadata']['species'] == 'mouse'
     assert payload['image_contrast'] == {}
@@ -149,8 +149,7 @@ def test_load_tolerates_invalid_image_header_calibration(tmp_path: Path, caplog)
     sidecar_path.write_text(
         json.dumps(
             {
-                'version': 2,
-                'accepted': True,
+                'version': 3,
                 'rois': [],
                 'experiment_metadata': {'species': 'mouse'},
                 'image_header_metadata': {
@@ -233,8 +232,7 @@ def test_load_succeeds_when_image_contrast_key_is_absent(tmp_path: Path) -> None
     sidecar_path.write_text(
         json.dumps(
             {
-                'version': 2,
-                'accepted': True,
+                'version': 3,
                 'rois': [],
                 'experiment_metadata': {},
                 'image_header_metadata': {},
@@ -257,8 +255,7 @@ def test_load_tolerates_malformed_image_contrast_entries(tmp_path: Path) -> None
     sidecar_path.write_text(
         json.dumps(
             {
-                'version': 2,
-                'accepted': True,
+                'version': 3,
                 'rois': [],
                 'experiment_metadata': {},
                 'image_header_metadata': {},
@@ -353,8 +350,7 @@ def test_reference_image_metadata_key_does_not_trigger_unknown_key_warning(
     sidecar.write_text(
         json.dumps(
             {
-                'version': 2,
-                'accepted': True,
+                'version': 3,
                 'rois': [],
                 'experiment_metadata': {},
                 'image_header_metadata': {},
@@ -367,3 +363,89 @@ def test_reference_image_metadata_key_does_not_trigger_unknown_key_warning(
     with caplog.at_level('WARNING'):
         AcqImage(str(path))
     assert not any('Ignoring unknown AcqImage sidecar keys' in r.message for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    'experiment_metadata',
+    [
+        {'species': 'mouse', 'retired_field': 'x'},
+        {'species': 'mouse', 'depth': '75'},
+        {'species': 'mouse', 'accepted': 'false'},
+    ],
+)
+def test_invalid_experiment_metadata_ignores_whole_sidecar(
+    tmp_path: Path,
+    caplog,
+    experiment_metadata: dict[str, object],
+) -> None:
+    """Unknown keys or inexact types reject the sidecar without partial state."""
+    path = tmp_path / 'sample.tif'
+    _write_tif(path)
+    source = AcqImage(str(path))
+    source.rois.create_rect_roi(name='roi', bounds=RectRoiBounds(1, 6, 2, 10))
+    source.save()
+    sidecar_path = Path(source.get_sidecar_json_path())
+    payload = json.loads(sidecar_path.read_text(encoding='utf-8'))
+    payload['experiment_metadata'] = experiment_metadata
+    sidecar_path.write_text(json.dumps(payload), encoding='utf-8')
+
+    with caplog.at_level('WARNING'):
+        loaded = AcqImage(str(path))
+
+    assert loaded.rois.num_rois == 0
+    assert loaded.get_metadata_section('experiment_metadata').species == ''
+    assert any('Failed to load sidecar JSON' in r.message for r in caplog.records)
+
+
+def test_old_v2_sidecar_with_top_level_accepted_is_ignored_with_warning(
+    tmp_path: Path,
+    caplog,
+) -> None:
+    """A valid v2 sidecar is not reinterpreted; no top-level fallback exists."""
+    path = tmp_path / 'sample.tif'
+    _write_tif(path)
+    Path(str(path.resolve()) + '.json').write_text(
+        json.dumps(
+            {
+                'version': 2,
+                'accepted': False,
+                'rois': [],
+                'experiment_metadata': {'species': 'mouse'},
+                'image_header_metadata': {},
+                'analysis': [],
+            }
+        ),
+        encoding='utf-8',
+    )
+
+    with caplog.at_level('WARNING'):
+        loaded = AcqImage(str(path))
+
+    exp = loaded.get_metadata_section('experiment_metadata')
+    assert exp.accepted is True
+    assert exp.species == ''
+    assert loaded.is_dirty is False
+    assert any('Unsupported AcqImage sidecar version 2' in r.message for r in caplog.records)
+
+
+def test_partial_experiment_metadata_defaults_accepted_true(tmp_path: Path) -> None:
+    """A v3 sidecar without ``accepted`` takes the model default."""
+    path = tmp_path / 'sample.tif'
+    _write_tif(path)
+    Path(str(path.resolve()) + '.json').write_text(
+        json.dumps(
+            {
+                'version': 3,
+                'rois': [],
+                'experiment_metadata': {'species': 'mouse'},
+                'image_header_metadata': {},
+                'analysis': [],
+            }
+        ),
+        encoding='utf-8',
+    )
+
+    exp = AcqImage(str(path)).get_metadata_section('experiment_metadata')
+
+    assert exp.species == 'mouse'
+    assert exp.accepted is True

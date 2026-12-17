@@ -270,3 +270,16 @@ def test_export_rejects_existing_destination_without_overwrite(
 
     with pytest.raises(FileExistsError):
         export_acq_image(acq, destination)
+
+
+def test_web_export_reports_rejected_acceptance_consistently() -> None:
+    """Top-level ``accepted`` and nested experiment metadata must agree."""
+    acq = _acq()
+    acq.apply_metadata_patch("experiment_metadata", {"accepted": False})
+
+    detail = build_acq_image_document(acq, image_id="image-1", analyses=[])
+    row = build_dataset_image_index_from_acq_image(acq, image_id="image-1", href="/x")
+
+    assert detail["accepted"] is False
+    assert detail["metadata"]["experiment"]["accepted"] is False
+    assert row["accepted"] is False

@@ -11,6 +11,8 @@ import pandas as pd
 from acqstore.acq_image.analysis.velocity_analysis.radon_core import (
     velocity_summary_from_array,
 )
+from acqstore.acq_image.metadata import EXPERIMENT_METADATA_SCHEMA
+from acqstore.schema import ValueType
 from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import (
     KYMFLOW_V1_VELOCITY_SOURCE,
     VELOCITY_SOURCE_SUMMARY_KEY,
@@ -27,6 +29,75 @@ V1_EVENT_TYPE_TO_V2: dict[str, str] = {
 }
 
 RoiMode = Literal["first", "all"]
+
+
+def _map_v1_metadata_value(value_type: ValueType, value: object) -> object:
+    """Convert one lenient v1 metadata value to its strict AcqStore type.
+
+    These are the conversion rules AcqStore applied to all experiment metadata
+    before ``ExperimentMetadata`` became a strict pydantic model. They now apply
+    only to KymFlow v1 input.
+
+    Args:
+        value_type: Target semantic type from ``EXPERIMENT_METADATA_SCHEMA``.
+        value: Raw value from v1 JSON.
+
+    Returns:
+        Converted value. Types without a v1 conversion rule pass through
+        unchanged and are validated strictly by ``ExperimentMetadata``.
+
+    Raises:
+        ValueError: If a numeric value cannot be converted.
+    """
+    if value_type is ValueType.STR:
+        return "" if value is None else str(value).strip()
+    if value_type not in (ValueType.INT, ValueType.FLOAT):
+        return value
+    # v1 used None or a blank string for "no value" in numeric fields.
+    if value is None or (isinstance(value, str) and value.strip() == ""):
+        return None
+    try:
+        float_value = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"expected a number, got {value!r}") from exc
+    if value_type is ValueType.FLOAT:
+        return float_value
+    int_value = int(float_value)
+    if float_value != int_value:
+        raise ValueError(f"expected an integer, got {value!r}")
+    return int_value
+
+
+def map_v1_experiment_metadata(raw: dict[str, Any]) -> dict[str, Any]:
+    """Map v1 ``experiment_metadata`` to strict ``ExperimentMetadata`` values.
+
+    v1 stored metadata loosely (``None`` strings, blank numbers, numbers as
+    strings). Known fields are converted to the types ``ExperimentMetadata``
+    requires. Unknown keys pass through unchanged, so applying the result as a
+    metadata patch still rejects them.
+
+    Args:
+        raw: v1 ``experiment_metadata`` mapping.
+
+    Returns:
+        New mapping suitable for ``apply_metadata_patch("experiment_metadata", ...)``.
+
+    Raises:
+        ValueError: If a known field's value cannot be converted; the message
+            names the v1 key.
+    """
+    fields_by_name = {field.name: field for field in EXPERIMENT_METADATA_SCHEMA.fields}
+    mapped: dict[str, Any] = {}
+    for key, value in raw.items():
+        field = fields_by_name.get(key)
+        if field is None:
+            mapped[key] = value
+            continue
+        try:
+            mapped[key] = _map_v1_metadata_value(field.value_type, value)
+        except ValueError as exc:
+            raise ValueError(f"Invalid v1 experiment_metadata field {key!r}: {exc}") from exc
+    return mapped
 
 
 def map_v1_roi_to_rect(raw_roi: dict[str, Any]) -> dict[str, Any]:

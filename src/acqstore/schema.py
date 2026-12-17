@@ -1,11 +1,24 @@
-"""Semantic schema definitions for AcqStore values."""
+"""Semantic schema definitions for AcqStore values.
+
+Main entry points:
+
+- :class:`FieldSchema` and :class:`SchemaDefinition` describe backend values
+  for schema-driven consumers (tables, editors, pools).
+- :func:`metadata_field` and :func:`schema_definition_from_model` let a pydantic
+  model be the single source of truth for a :class:`SchemaDefinition`.
+- :func:`validate_values_for_schema` and :func:`validate_patch_for_schema`
+  check value mappings and edit patches against a schema.
+"""
 
 from __future__ import annotations
 
+import types
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from enum import StrEnum
-from typing import Any
+from typing import Any, Union, get_args, get_origin
+
+from pydantic import BaseModel, Field
 
 
 class ValueType(StrEnum):
@@ -205,6 +218,133 @@ def validate_patch_for_schema(schema: SchemaDefinition, patch: Mapping[str, obje
             raise ValueError(f'Field is not editable: {name}')
 
 
+#: ``json_schema_extra`` keys understood by :func:`schema_definition_from_model`.
+METADATA_FIELD_EXTRA_KEYS = frozenset({'display_name', 'group', 'editable', 'visible', 'unit'})
+
+# Python annotation -> semantic value type. ``bool`` must be listed explicitly
+# because it is a subclass of ``int`` and is never inferred from ``int``.
+_ANNOTATION_VALUE_TYPES: dict[object, ValueType] = {
+    str: ValueType.STR,
+    int: ValueType.INT,
+    float: ValueType.FLOAT,
+    bool: ValueType.BOOL,
+}
+
+
+def metadata_field(
+    default: Any,
+    *,
+    display_name: str,
+    description: str = '',
+    group: str | None = None,
+    editable: bool = True,
+    visible: bool = True,
+    unit: str | None = None,
+) -> Any:
+    """Build a pydantic ``Field`` carrying :class:`FieldSchema` UI metadata.
+
+    Use on pydantic model fields so :func:`schema_definition_from_model` can
+    derive the model's :class:`SchemaDefinition` without a hand-written copy.
+
+    Args:
+        default: Field default value (also the schema ``default_value``).
+        display_name: Human-readable label for UI rendering.
+        description: Help text, stored as the pydantic field description.
+        group: Optional UI grouping name.
+        editable: Whether users may edit the field through patches.
+        visible: Whether the field is shown in UI and required in value rows.
+        unit: Optional unit string.
+
+    Returns:
+        A pydantic ``FieldInfo`` object to assign as the field default.
+    """
+    extra: dict[str, Any] = {
+        'display_name': display_name,
+        'group': group,
+        'editable': editable,
+        'visible': visible,
+        'unit': unit,
+    }
+    return Field(default, description=description, json_schema_extra=extra)
+
+
+def _annotation_to_value_type(annotation: object, *, field_name: str) -> ValueType:
+    """Map a pydantic field annotation to a :class:`ValueType`.
+
+    Optional annotations (``T | None``) map to the value type of ``T``.
+
+    Args:
+        annotation: Resolved field annotation.
+        field_name: Field name used in error messages.
+
+    Returns:
+        Matching semantic value type.
+
+    Raises:
+        TypeError: If the annotation is not ``str``, ``int``, ``float``,
+            ``bool``, or an optional of one of these.
+    """
+    origin = get_origin(annotation)
+    if origin is Union or origin is types.UnionType:
+        non_none = [arg for arg in get_args(annotation) if arg is not type(None)]
+        if len(non_none) == 1:
+            return _annotation_to_value_type(non_none[0], field_name=field_name)
+    value_type = _ANNOTATION_VALUE_TYPES.get(annotation)
+    if value_type is None:
+        raise TypeError(f'Unsupported annotation for schema field {field_name!r}: {annotation!r}')
+    return value_type
+
+
+def schema_definition_from_model(
+    model: type[BaseModel],
+    *,
+    schema_id: str,
+    version: int,
+) -> SchemaDefinition:
+    """Derive a :class:`SchemaDefinition` from a pydantic model.
+
+    Every model field must be declared with :func:`metadata_field`. Schema field
+    order follows model field declaration order.
+
+    Args:
+        model: Pydantic model class whose fields define the schema.
+        schema_id: Schema identifier.
+        version: Schema version (``>= 1``).
+
+    Returns:
+        Schema definition with one :class:`FieldSchema` per model field.
+
+    Raises:
+        ValueError: If a field lacks ``metadata_field`` metadata or carries
+            unsupported ``json_schema_extra`` keys.
+        TypeError: If a field annotation has no matching :class:`ValueType`.
+    """
+    schema_fields: list[FieldSchema] = []
+    for name, info in model.model_fields.items():
+        extra = info.json_schema_extra
+        if not isinstance(extra, Mapping) or 'display_name' not in extra:
+            raise ValueError(f'{model.__name__}.{name} must be declared with metadata_field()')
+        unknown = set(extra) - METADATA_FIELD_EXTRA_KEYS
+        if unknown:
+            raise ValueError(
+                f'{model.__name__}.{name} has unsupported json_schema_extra keys: {sorted(unknown)}'
+            )
+        schema_fields.append(
+            FieldSchema(
+                name=name,
+                display_name=str(extra['display_name']),
+                value_type=_annotation_to_value_type(info.annotation, field_name=name),
+                description=info.description or '',
+                unit=extra.get('unit'),
+                default_value=info.default,
+                visible=bool(extra.get('visible', True)),
+                editable=bool(extra.get('editable', True)),
+                group=extra.get('group'),
+            )
+        )
+    return SchemaDefinition(schema_id=schema_id, version=version, fields=tuple(schema_fields))
+
+
 def card_groups(schema: SchemaDefinition) -> tuple[str | None, ...]:
     """Return visible card groups in first-seen order."""
     groups: list[str | None] = []
@@ -340,8 +480,8 @@ ACQ_FILE_LIST_SCHEMA = SchemaDefinition(
             value_type=ValueType.BOOL,
             editable=True,
             description=(
-                'User acceptance flag for this file '
-                '(persisted as sidecar accepted).'
+                'User acceptance flag for this file. Derived from '
+                'experiment_metadata.accepted; edit it with a metadata patch.'
             ),
             group='File',
         ),

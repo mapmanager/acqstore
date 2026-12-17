@@ -22,11 +22,11 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-_ACQTRACE_SIDECAR_VERSION = 1
+# Version 2: file acceptance lives only in ``experiment_metadata.accepted``.
+_ACQTRACE_SIDECAR_VERSION = 2
 _ACQTRACE_SIDECAR_REQUIRED_KEYS = {
     'version',
     'modality',
-    'accepted',
     'experiment_metadata',
     'trace_header_metadata',
 }
@@ -48,9 +48,9 @@ class AcqTrace:
     Args:
         path: Path to a supported trace recording file. ABF is currently
             supported.
-        accepted: Whether the file is accepted for downstream processing.
-        experiment_metadata: Optional experimental metadata. Defaults to an
-            empty :class:`ExperimentMetadata` instance.
+        experiment_metadata: Optional experimental metadata, including file
+            acceptance (``experiment_metadata.accepted``). Defaults to an empty
+            :class:`ExperimentMetadata` instance.
 
     Raises:
         ValueError: If the file extension is unsupported.
@@ -63,11 +63,9 @@ class AcqTrace:
         self,
         path: str | Path,
         *,
-        accepted: bool = True,
         experiment_metadata: ExperimentMetadata | None = None,
     ) -> None:
         self.path = str(Path(path).expanduser())
-        self.accepted = bool(accepted)
         self.experiment_metadata = experiment_metadata or ExperimentMetadata()
         suffix = Path(self.path).suffix.lower()
         if suffix != '.abf':
@@ -286,7 +284,7 @@ class AcqTrace:
             'name': self.name,
             'path': self.path,
             'modality': self.modality.value,
-            'accepted': self.accepted,
+            'accepted': self.experiment_metadata.accepted,
             'is_dirty': self.is_dirty,
             'trace_header': self.trace_header.as_dict(),
         }
@@ -364,7 +362,6 @@ class AcqTrace:
         return {
             'version': _ACQTRACE_SIDECAR_VERSION,
             'modality': self.modality.value,
-            'accepted': bool(self.accepted),
             'experiment_metadata': self.experiment_metadata.to_dict(),
             'trace_header_metadata': self.trace_header.as_dict(),
         }
@@ -409,5 +406,4 @@ class AcqTrace:
         header_obj = raw['trace_header_metadata']
         if header_obj is not None and not isinstance(header_obj, dict):
             raise ValueError("Trace sidecar field 'trace_header_metadata' must be an object")
-        self.accepted = bool(raw['accepted'])
         self.experiment_metadata = ExperimentMetadata.from_dict(exp_obj)

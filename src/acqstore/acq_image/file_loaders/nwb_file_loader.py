@@ -53,21 +53,21 @@ class _NwbLoaderApi:
 
 
 def _require_nwb_loader_api() -> _NwbLoaderApi:
-    """Import the optional PyNWB API lazily.
+    """Import the PyNWB API lazily (keeps ``import acqstore`` fast).
 
     Returns:
         Runtime API required to inspect and read local NWB files.
 
     Raises:
-        ImportError: If AcqStore's optional ``nwb`` extra is not installed.
+        ImportError: If PyNWB is missing from the environment.
     """
     try:
         from pynwb import NWBHDF5IO
         from pynwb.image import GrayscaleImage, Images
     except ImportError as exc:
         raise ImportError(
-            "NWB support requires AcqStore's optional 'nwb' dependencies. "
-            "Install them with: uv sync --extra nwb"
+            "NWB support requires PyNWB, a required AcqStore dependency that "
+            "is missing from this environment. Reinstall with: uv sync"
         ) from exc
     return _NwbLoaderApi(
         NWBHDF5IO=NWBHDF5IO,
@@ -94,7 +94,7 @@ def inspect_nwb_image_members(
 
     Raises:
         FileNotFoundError: If ``path`` does not exist.
-        ImportError: If optional NWB dependencies are unavailable.
+        ImportError: If PyNWB is missing from the environment.
         ValueError: If native metadata is malformed or contradicts datasets.
     """
     source = NwbSource.from_value(path)

@@ -1,16 +1,29 @@
+"""Metadata sections exposed by ``AcqImage`` for schema-driven editing.
+
+Main entry points:
+
+- :class:`ExperimentMetadata`: strict pydantic model of user-provided
+  experimental metadata; :data:`EXPERIMENT_METADATA_SCHEMA` is derived from it.
+- :class:`ImageHeaderMetadata`: editable view of image header calibration.
+- :class:`ReferenceImageMetadata`: read-only view of reference-image metadata.
+"""
+
 from __future__ import annotations
 
-from dataclasses import dataclass, field, fields, asdict, MISSING, replace
+from dataclasses import MISSING, dataclass, fields, replace
 from collections.abc import Callable, Mapping
 from typing import Any, ClassVar
 
 import pandas as pd
-from acqstore.acq_image.file_loaders.base_file_loader import ImageHeader, ReferenceImage
+from pydantic import BaseModel, ConfigDict, PrivateAttr, ValidationError
 
+from acqstore.acq_image.file_loaders.base_file_loader import ImageHeader, ReferenceImage
 from acqstore.schema import (
     FieldSchema,
     SchemaDefinition,
     ValueType,
+    metadata_field,
+    schema_definition_from_model,
     validate_patch_for_schema,
     validate_values_for_schema,
 )
@@ -18,148 +31,6 @@ from acqstore.utils.logging import get_logger
 
 logger = get_logger(__name__)
 
-
-EXPERIMENT_METADATA_SCHEMA = SchemaDefinition(
-    schema_id='experiment_metadata',
-    version=1,
-    fields=(
-        FieldSchema(
-            name='species',
-            display_name='Species',
-            value_type=ValueType.STR,
-            default_value='',
-            description='Animal species (e.g., mouse, rat).',
-            editable=True,
-            group='Animal',
-        ),
-        FieldSchema(
-            name='sex',
-            display_name='Sex',
-            value_type=ValueType.STR,
-            default_value='',
-            description='Biological sex or experimental sex label.',
-            editable=True,
-            group='Animal',
-        ),
-        FieldSchema(
-            name='genotype',
-            display_name='Genotype',
-            value_type=ValueType.STR,
-            default_value='',
-            description='Genotype or strain label.',
-            editable=True,
-            group='Animal',
-        ),
-        FieldSchema(
-            name='age',
-            display_name='Age',
-            value_type=ValueType.STR,
-            default_value='',
-            description='Animal age label (e.g., P30, 8 weeks).',
-            editable=True,
-            group='Animal',
-        ),
-        FieldSchema(
-            name='region',
-            display_name='Region',
-            value_type=ValueType.STR,
-            default_value='',
-            description='Brain region or anatomical location.',
-            editable=True,
-            group='Sample',
-        ),
-        FieldSchema(
-            name='cell_type',
-            display_name='Cell type',
-            value_type=ValueType.STR,
-            default_value='',
-            description='Type of cell or vessel being imaged.',
-            editable=True,
-            group='Sample',
-        ),
-        FieldSchema(
-            name='depth',
-            display_name='Depth',
-            value_type=ValueType.FLOAT,
-            default_value=None,
-            description='Imaging depth in micrometers.',
-            editable=True,
-            group='Sample',
-        ),
-        FieldSchema(
-            name='branch_order',
-            display_name='Branch order',
-            value_type=ValueType.INT,
-            default_value=None,
-            description='Branch order for vascular structures.',
-            editable=True,
-            group='Sample',
-        ),
-        FieldSchema(
-            name='direction',
-            display_name='Direction',
-            value_type=ValueType.STR,
-            default_value='',
-            description='Flow direction or vessel orientation.',
-            editable=True,
-            group='Sample',
-        ),
-        FieldSchema(
-            name='condition',
-            display_name='Condition',
-            value_type=ValueType.STR,
-            default_value='',
-            description='Experimental condition or treatment.',
-            editable=True,
-            group='Experiment',
-        ),
-        FieldSchema(
-            name='condition2',
-            display_name='Condition 2',
-            value_type=ValueType.STR,
-            default_value='',
-            description='Second condition field.',
-            editable=True,
-            group='Experiment',
-        ),
-        FieldSchema(
-            name='treatment',
-            display_name='Treatment',
-            value_type=ValueType.STR,
-            default_value='',
-            description='Treatment applied.',
-            editable=True,
-            group='Experiment',
-        ),
-        FieldSchema(
-            name='treatment2',
-            display_name='Treatment 2',
-            value_type=ValueType.STR,
-            default_value='',
-            description='Second treatment field.',
-            editable=True,
-            group='Experiment',
-        ),
-        FieldSchema(
-            name='date',
-            display_name='Date',
-            value_type=ValueType.STR,
-            default_value='',
-            description='User-editable date (e.g., experiment date).',
-            editable=True,
-            group='Experiment',
-        ),
-        FieldSchema(
-            name='note',
-            display_name='Note',
-            value_type=ValueType.STR,
-            default_value='',
-            description='Free-form notes or comments.',
-            editable=True,
-            group='Notes',
-        ),
-    ),
-)
 
 @dataclass
 class FieldMetadata:
@@ -341,24 +212,36 @@ def _generateDocs(dc: type, print_markdown: bool = True) -> pd.DataFrame:
     return df
 
 
-@dataclass
-class ExperimentMetadata:
-    """User-provided experimental metadata for acquisition files.
+class ExperimentMetadata(BaseModel):
+    """User-provided experimental metadata for one acquisition file.
 
-    Field definitions and validation are driven by ``EXPERIMENT_METADATA_SCHEMA``.
-    String fields are stored as ``str`` and never ``None`` (empty string is used
-    for "no value"). ``depth`` and ``branch_order`` may be ``None``.
+    This pydantic model is the single source of truth for the
+    ``experiment_metadata`` section: :data:`EXPERIMENT_METADATA_SCHEMA` is
+    derived from its fields, and sidecar JSON is its ``model_dump``.
+
+    Validation is strict: values must already have the declared type (an
+    ``int`` is accepted for a ``float`` field). Strings are whitespace-stripped.
+    Clear a string with ``''`` and a numeric field with ``None``. Unknown keys
+    are rejected. Loose external input (for example KymFlow v1 metadata) must be
+    converted at its own import boundary before reaching this model.
+
+    Edits go through :meth:`update_values`, which validates the whole patch
+    before applying any of it and tracks dirty state. Direct attribute
+    assignment is type-validated but bypasses dirty tracking.
 
     Attributes:
+        accepted: User's decision to include this acquisition file in
+            downstream analysis. Defaults to ``True``. Independent of ROI
+            selection, per-event acceptance, and automated QC.
         species: Animal species (e.g., "mouse", "rat").
+        sex: Biological sex or experimental sex label.
+        genotype: Genotype or strain label.
+        age: Animal age label (e.g., "P30", "8 weeks").
         region: Brain region or anatomical location.
         cell_type: Type of cell or vessel being imaged.
-        depth: Imaging depth in micrometers.
-        branch_order: Branch order for vascular structures.
+        depth: Imaging depth in micrometers, or ``None`` when unknown.
+        branch_order: Branch order for vascular structures, or ``None``.
         direction: Flow direction or vessel orientation.
-        sex: Animal sex.
-        genotype: Genetic background or modification.
-        age: Animal age label (e.g., P30, 8 weeks).
         condition: Experimental condition or treatment.
         condition2: Second condition field.
         treatment: Treatment applied.
@@ -367,74 +250,112 @@ class ExperimentMetadata:
         note: Free-form notes or comments.
     """
 
+    model_config = ConfigDict(
+        strict=True,
+        extra='forbid',
+        str_strip_whitespace=True,
+        validate_assignment=True,
+    )
+
     metadata_section_id: ClassVar[str] = 'experiment_metadata'
     display_section_title: ClassVar[str] = 'Experiment Metadata'
 
-    species: str = ''
-    region: str = ''
-    cell_type: str = ''
-    depth: float | None = None
-    branch_order: int | None = None
-    direction: str = ''
-    sex: str = ''
-    genotype: str = ''
-    age: str = ''
-    condition: str = ''
-    condition2: str = ''
-    treatment: str = ''
-    treatment2: str = ''
-    date: str = ''
-    note: str = ''
-    _is_dirty: bool = field(default=False, init=False, repr=False)
+    # Declaration order is schema order (UI order) for EXPERIMENT_METADATA_SCHEMA.
+    # ``accepted`` comes first and has no group, so UIs show it at the top
+    # without a group header while the other groups keep their order.
+    accepted: bool = metadata_field(
+        True,
+        display_name='Accepted',
+        description=(
+            "User's decision to include this acquisition file in downstream analysis."
+        ),
+        group=None,
+    )
+    species: str = metadata_field(
+        '', display_name='Species', description='Animal species (e.g., mouse, rat).', group='Animal'
+    )
+    sex: str = metadata_field(
+        '', display_name='Sex', description='Biological sex or experimental sex label.', group='Animal'
+    )
+    genotype: str = metadata_field(
+        '', display_name='Genotype', description='Genotype or strain label.', group='Animal'
+    )
+    age: str = metadata_field(
+        '', display_name='Age', description='Animal age label (e.g., P30, 8 weeks).', group='Animal'
+    )
+    region: str = metadata_field(
+        '', display_name='Region', description='Brain region or anatomical location.', group='Sample'
+    )
+    cell_type: str = metadata_field(
+        '', display_name='Cell type', description='Type of cell or vessel being imaged.', group='Sample'
+    )
+    depth: float | None = metadata_field(
+        None, display_name='Depth', description='Imaging depth in micrometers.', group='Sample'
+    )
+    branch_order: int | None = metadata_field(
+        None, display_name='Branch order', description='Branch order for vascular structures.', group='Sample'
+    )
+    direction: str = metadata_field(
+        '', display_name='Direction', description='Flow direction or vessel orientation.', group='Sample'
+    )
+    condition: str = metadata_field(
+        '', display_name='Condition', description='Experimental condition or treatment.', group='Experiment'
+    )
+    condition2: str = metadata_field(
+        '', display_name='Condition 2', description='Second condition field.', group='Experiment'
+    )
+    treatment: str = metadata_field(
+        '', display_name='Treatment', description='Treatment applied.', group='Experiment'
+    )
+    treatment2: str = metadata_field(
+        '', display_name='Treatment 2', description='Second treatment field.', group='Experiment'
+    )
+    date: str = metadata_field(
+        '', display_name='Date', description='User-editable date (e.g., experiment date).', group='Experiment'
+    )
+    note: str = metadata_field(
+        '', display_name='Note', description='Free-form notes or comments.', group='Notes'
+    )
+
+    _is_dirty: bool = PrivateAttr(default=False)
 
     @classmethod
-    def from_dict(cls, payload: dict[str, Any] | None) -> ExperimentMetadata:
-        """Create instance from dictionary, ignoring unknown keys.
+    def from_dict(cls, payload: Mapping[str, Any] | None) -> ExperimentMetadata:
+        """Create a clean instance from a persisted dictionary.
 
-        All fields are coerced according to ``EXPERIMENT_METADATA_SCHEMA``.
-        String fields accept ``None`` in the payload and coerce to ``""``.
-        Numeric fields accept JSON strings such as ``"75"`` and coerce to
-        ``float``/``int``. Empty strings coerce to ``None`` for nullable
-        numeric fields.
+        Missing fields take their defaults. Values are validated strictly.
 
         Args:
-            payload: Dictionary containing metadata fields. Can be None or empty.
+            payload: Mapping of field values, or ``None`` for all defaults.
 
         Returns:
-            ``ExperimentMetadata`` instance with values from payload, or defaults
-            if payload is None or empty.
+            Validated ``ExperimentMetadata`` with a clean dirty flag.
 
         Raises:
-            ValueError: If a field value cannot be coerced to its schema type.
+            ValueError: If a key is unknown or a value has the wrong type. The
+                message names the offending field.
         """
-        payload = payload or {}
-        valid = {f.name for f in fields(cls) if f.init}
-        fields_by_name = {fs.name: fs for fs in EXPERIMENT_METADATA_SCHEMA.fields}
-        known: dict[str, Any] = {}
-        for k in payload.keys() & valid:
-            field_schema = fields_by_name[k]
-            try:
-                known[k] = cls._coerce_schema_value(field_schema, payload[k])
-            except ValueError as exc:
-                raise ValueError(
-                    f"Invalid experiment_metadata field {k!r}: {exc}"
-                ) from exc
-        return cls(**known)
+        try:
+            return cls.model_validate(dict(payload or {}))
+        except ValidationError as exc:
+            raise ValueError(_format_validation_error(exc)) from exc
 
     def to_dict(self) -> dict[str, Any]:
-        """Return init field values as a plain dictionary (not schema-validated).
+        """Return all field values as a JSON-serializable dictionary.
 
-        Internal state such as ``_is_dirty`` is excluded so sidecar JSON stays
-        limited to experiment-metadata fields.
+        Private state such as the dirty flag is excluded.
+
+        Returns:
+            Mapping from field name to value.
         """
-        return {f.name: getattr(self, f.name) for f in fields(self) if f.init}
+        return self.model_dump()
 
     def is_dirty(self) -> bool:
-        """Return whether metadata was edited since last ``set_clean``."""
+        """Return whether metadata was edited since the last :meth:`set_clean`."""
         return self._is_dirty
 
     def set_clean(self) -> None:
-        """Reset dirty flag after persisting metadata changes."""
+        """Reset the dirty flag after persisting metadata changes."""
         self._is_dirty = False
 
     def get_schema(self) -> SchemaDefinition:
@@ -442,83 +363,69 @@ class ExperimentMetadata:
         return EXPERIMENT_METADATA_SCHEMA
 
     def get_values(self) -> dict[str, object]:
-        """Return values keyed by ``FieldSchema.name`` for ``get_schema()``."""
-        values: dict[str, object] = {}
-        for fs in self.get_schema().fields:
-            raw = getattr(self, fs.name)
-            if fs.value_type is ValueType.STR:
-                values[fs.name] = '' if raw is None else str(raw)
-            else:
-                values[fs.name] = raw
+        """Return values keyed by schema field name.
+
+        Returns:
+            Mapping covering every field of :meth:`get_schema`.
+        """
+        values: dict[str, object] = self.model_dump()
         validate_values_for_schema(self.get_schema(), values)
         return values
 
-    @staticmethod
-    def _coerce_schema_value(fs: FieldSchema, value: object) -> object:
-        """Coerce one value to the type declared by ``fs``.
+    def update_values(self, patch: Mapping[str, object]) -> None:
+        """Apply an edit patch atomically to editable fields.
 
-        Args:
-            fs: Schema field describing the target type.
-            value: Raw input value from a dict payload or edit patch.
-
-        Returns:
-            Coerced value suitable for ``setattr`` on ``ExperimentMetadata``.
-
-        Raises:
-            ValueError: If ``value`` cannot be coerced to ``fs.value_type``.
-        """
-        if fs.value_type is ValueType.STR:
-            return '' if value is None else str(value).strip()
-        if fs.value_type is ValueType.INT:
-            if value is None:
-                return None
-            if isinstance(value, str) and value.strip() == '':
-                return None
-            try:
-                float_value = float(value)  # type: ignore[arg-type]
-            except (TypeError, ValueError) as exc:
-                raise ValueError(f"expected integer-compatible value, got {value!r}") from exc
-            int_value = int(float_value)
-            if float_value != int_value:
-                raise ValueError(f"expected integer-compatible value, got {value!r}")
-            return int_value
-        if fs.value_type is ValueType.FLOAT:
-            if value is None:
-                return None
-            if isinstance(value, str) and value.strip() == '':
-                return None
-            try:
-                return float(value)  # type: ignore[arg-type]
-            except (TypeError, ValueError) as exc:
-                raise ValueError(f"expected float-compatible value, got {value!r}") from exc
-        return value
-
-    @staticmethod
-    def _coerce_patch_value(fs: FieldSchema, value: object) -> object:
-        """Coerce a single patch value to a type suitable for ``setattr``."""
-        return ExperimentMetadata._coerce_schema_value(fs, value)
-
-    def update_values(self, patch: dict[str, object]) -> None:
-        """Apply an edit patch to editable fields only.
+        The merged result is validated before any field changes, so a failing
+        patch leaves both values and dirty state untouched. The instance is
+        marked dirty only when at least one value actually changes.
 
         Args:
             patch: Mapping from schema field names to new values.
 
         Raises:
             KeyError: If a patch key is not declared by the schema.
-            ValueError: If a patch targets a non-editable field.
+            ValueError: If a patch targets a non-editable field, or a value has
+                the wrong type.
         """
-        schema = self.get_schema()
-        validate_patch_for_schema(schema, patch)
-        fields_by_name = {f.name: f for f in schema.fields}
+        validate_patch_for_schema(self.get_schema(), patch)
+        candidate = self.from_dict({**self.to_dict(), **patch})
         changed = False
-        for name, value in patch.items():
-            coerced = self._coerce_patch_value(fields_by_name[name], value)
-            if getattr(self, name) != coerced:
+        for name in patch:
+            new_value = getattr(candidate, name)
+            if getattr(self, name) != new_value:
+                # Already validated as part of ``candidate``; this assignment
+                # re-validates the same value and cannot fail.
+                setattr(self, name, new_value)
                 changed = True
-            setattr(self, name, coerced)
         if changed:
             self._is_dirty = True
+
+
+def _format_validation_error(exc: ValidationError) -> str:
+    """Format a pydantic error as an ``experiment_metadata`` field message.
+
+    Args:
+        exc: Validation error raised by :class:`ExperimentMetadata`.
+
+    Returns:
+        One line per error, each naming the field and the reason.
+    """
+    parts = []
+    for error in exc.errors():
+        location = '.'.join(str(item) for item in error['loc']) or '<root>'
+        parts.append(
+            f"Invalid experiment_metadata field {location!r}: {error['msg']} "
+            f"(got {error.get('input')!r})"
+        )
+    return '; '.join(parts)
+
+
+EXPERIMENT_METADATA_SCHEMA: SchemaDefinition = schema_definition_from_model(
+    ExperimentMetadata,
+    schema_id='experiment_metadata',
+    version=2,
+)
+"""Semantic schema for :class:`ExperimentMetadata`, derived from its fields."""
 
 
 IMAGE_HEADER_METADATA_SCHEMA = SchemaDefinition(

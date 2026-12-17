@@ -1,8 +1,9 @@
-"""Optional local NWB import/export for AcqStore images and collections.
+"""Local NWB import/export for AcqStore images and collections.
 
 The canonical API is :func:`save_nwb`, :func:`load_nwb`,
-:func:`save_nwb_collection`, and :func:`load_nwb_collection`. PyNWB is an
-optional dependency and is imported only when one of these functions is used.
+:func:`save_nwb_collection`, and :func:`load_nwb_collection`. PyNWB is a
+required dependency but is imported lazily, only when one of these functions
+is used, so ``import acqstore`` stays fast.
 
 NWB v1 supports static ``YX`` and ``CYX`` primary images. Each AcqImage is
 stored as one independent NWB ``Images`` acquisition container containing one
@@ -134,14 +135,13 @@ class _NwbApi:
 
 
 def _require_nwb() -> _NwbApi:
-    """Import and return the optional PyNWB/HDMF API.
+    """Import and return the PyNWB/HDMF API lazily.
 
     Returns:
         Lazily imported classes required by this module.
 
     Raises:
-        ImportError: If AcqStore's optional ``nwb`` dependencies are not
-            installed.
+        ImportError: If PyNWB or HDMF is missing from the environment.
     """
     try:
         from hdmf.common import DynamicTable
@@ -150,8 +150,8 @@ def _require_nwb() -> _NwbApi:
         from pynwb.image import GrayscaleImage, Images
     except ImportError as exc:
         raise ImportError(
-            "NWB support requires AcqStore's optional 'nwb' dependencies. "
-            "Install them with: uv sync --extra nwb"
+            "NWB support requires PyNWB, a required AcqStore dependency that "
+            "is missing from this environment. Reinstall with: uv sync"
         ) from exc
     return _NwbApi(
         DynamicTable=DynamicTable,
@@ -186,7 +186,7 @@ def save_nwb(
 
     Raises:
         FileExistsError: If the destination exists and ``overwrite`` is false.
-        ImportError: If optional NWB dependencies are not installed.
+        ImportError: If PyNWB or HDMF is missing from the environment.
         TypeError: If ``acq_image`` is not an AcqImage.
         ValueError: If the source uses unsupported axes or contains an
             unsupported reference image.
@@ -256,7 +256,7 @@ def load_nwb(
 
     Raises:
         FileNotFoundError: If ``nwb_file`` does not exist.
-        ImportError: If optional NWB dependencies are not installed.
+        ImportError: If PyNWB or HDMF is missing from the environment.
         ValueError: If the file has zero or multiple supported logical images.
     """
     source = NwbSource.from_value(nwb_file, cache_dir=remote_cache_dir)
@@ -293,7 +293,7 @@ def save_nwb_collection(
 
     Raises:
         FileExistsError: If the destination exists and ``overwrite`` is false.
-        ImportError: If optional NWB dependencies are not installed.
+        ImportError: If PyNWB or HDMF is missing from the environment.
         TypeError: If ``acq_image_list`` is not an AcqImageList.
         ValueError: If the collection is empty or contains unsupported data.
     """
@@ -395,7 +395,7 @@ def load_nwb_collection(
 
     Raises:
         FileNotFoundError: If ``nwb_file`` does not exist.
-        ImportError: If optional NWB dependencies are not installed.
+        ImportError: If PyNWB or HDMF is missing from the environment.
         ValueError: If the file contains no supported logical images.
     """
     from acqstore.acq_image.acq_image_list import AcqImageList
@@ -559,7 +559,7 @@ def _build_nwbfile(metadata: NwbMetadata, api: _NwbApi) -> Any:
 
     Args:
         metadata: Fully resolved NWB metadata.
-        api: Lazily imported optional NWB API.
+        api: Lazily imported NWB API.
 
     Returns:
         New PyNWB NWBFile.
@@ -661,7 +661,7 @@ def _add_acq_image_to_nwbfile(
         nwbfile: Destination PyNWB NWBFile.
         acq_image: Source AcqImage whose lazy data has already been materialized.
         image_id: Unique collection-local identifier for this member.
-        api: Lazily imported optional NWB API.
+        api: Lazily imported NWB API.
 
     Returns:
         JSON-serializable per-member manifest.
