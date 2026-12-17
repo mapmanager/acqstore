@@ -25,6 +25,7 @@ class FakeAcqImage:
             path: Fake source path.
         """
         self.path = path
+        self.file_id = path
         self.rois = RoiSet(ImageBounds(width=32, height=96, num_slices=1))
         self.analysis_set = AcqAnalysisSet(
             path,

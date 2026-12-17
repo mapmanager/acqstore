@@ -87,6 +87,33 @@ def roi_intersection_across_acq_images(
     return sorted(set.intersection(*roi_sets))
 
 
+def roi_union_across_acq_images(
+    acq_images: Sequence[AcqImage],
+    *,
+    rect_only: bool = True,
+) -> list[int]:
+    """Return ROI ids present on any file.
+
+    Args:
+        acq_images: Acquisition images to inspect.
+        rect_only: When True, include only rectangular ROIs. Kymograph batch
+            analysis requires rectangular ROI images.
+
+    Returns:
+        Sorted ROI ids present on at least one image, or an empty list when no
+        matching ROI exists.
+    """
+    if not acq_images:
+        return []
+    roi_ids: set[int] = set()
+    for acq_image in acq_images:
+        for roi in acq_image.rois:
+            if rect_only and not isinstance(roi, RectROI):
+                continue
+            roi_ids.add(int(roi.roi_id))
+    return sorted(roi_ids)
+
+
 def preview_batch_rows(
     acq_images: Sequence["AcqImage"],
     *,

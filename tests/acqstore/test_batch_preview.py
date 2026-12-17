@@ -9,6 +9,7 @@ from acqstore.acq_image.analysis.batch.preview import (
     BatchPreviewOutcome,
     preview_batch_rows,
     roi_intersection_across_acq_images,
+    roi_union_across_acq_images,
 )
 from acqstore.acq_image.analysis.batch.roi_mode import RoiBatchMode
 from acqstore.acq_image.analysis.data_provider import AcqImageAnalysisDataProvider
@@ -53,6 +54,20 @@ def test_roi_intersection_across_acq_images_uses_rect_rois_only() -> None:
 
     assert first_rect.roi_id == 1
     assert roi_intersection_across_acq_images([first, second]) == [1]
+
+
+def test_roi_union_across_acq_images_keeps_ids_missing_on_some_files() -> None:
+    """Union should keep rectangular ROI ids that are absent from some files."""
+    first = FakeAcqImage("/tmp/a.oir")
+    second = FakeAcqImage("/tmp/b.oir")
+    first_rect = first.rois.create_rect_roi()
+    first.rois.create_line_roi(LineEndpoints(row0=0, col0=0, row1=5, col1=5))
+    second.rois.create_line_roi(LineEndpoints(row0=0, col0=0, row1=5, col1=5))
+
+    assert first_rect.roi_id == 1
+    assert roi_intersection_across_acq_images([first, second]) == []
+    assert roi_union_across_acq_images([first, second]) == [1]
+    assert roi_union_across_acq_images([]) == []
 
 
 def test_preview_existing_roi_marks_missing_roi_as_skipped() -> None:
