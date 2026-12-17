@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Protocol
 import numpy as np
 
 if TYPE_CHECKING:
+    from acqstore.acq_image.analysis.model import AnalysisKey
     from acqstore.acq_image.acq_image import AcqImage
 
 
@@ -79,3 +80,11 @@ class AcqImageAnalysisDataProvider:
             Per-pixel ``(step_y, step_x)`` for ``(Y, X)`` image data.
         """
         return self._acq_image.get_image_physical_units()
+
+    def load_analysis_tables(self, keys: list[AnalysisKey]) -> None:
+        """Load selected persisted inputs without replacing other results.
+
+        Args:
+            keys: Missing analysis inputs for this run.
+        """
+        self._acq_image.load_analysis_csv(only=keys)

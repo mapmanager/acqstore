@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from copy import copy
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
 from acqstore.acq_image.analysis.data_provider import AnalysisDataProvider
+from acqstore.acq_image.analysis.event_analysis.event_analysis import EventAnalysis
 from acqstore.acq_image.analysis.model import (
     AnalysisExclusionError,
     AnalysisKey,
@@ -538,7 +540,9 @@ class AcqAnalysisSet:
             context=context,
             dependencies=dependencies,
         )
-        self._results_csv_loaded = True
+        # Detecting events can hydrate just one ROI. Other tables may remain lazy.
+        if not isinstance(analysis, EventAnalysis):
+            self._results_csv_loaded = True
         self.set_dirty()
         return result
 
@@ -574,7 +578,13 @@ class AcqAnalysisSet:
                 continue
             if parent_key.analysis_name not in analysis.depends_on:
                 continue
-            self.run_analysis(analysis.key, context=context)
+            if isinstance(analysis, EventAnalysis):
+                if self._data_provider is None:
+                    raise RuntimeError("Cannot refresh events without a data provider")
+                analysis.refresh_statistics(self._data_provider, self.require_dependencies(analysis), context)
+                self.set_dirty()
+            else:
+                self.run_analysis(analysis.key, context=context)
             rerun_keys.append(analysis.key)
         return rerun_keys
 
@@ -695,6 +705,20 @@ class AcqAnalysisSet:
 
         self.set_clean()
 
+    def empty_result_copy(self) -> AcqAnalysisSet:
+        """Create a load destination with matching keys and independent results.
+
+        Returns:
+            Temporary analysis set for backends that load whole collections.
+        """
+        staged = AcqAnalysisSet(self.source_path)
+        for key, analysis in self._analyses.items():
+            child = copy(analysis)
+            child.result = AnalysisResult()
+            child.set_clean()
+            staged._analyses[key] = child
+        return staged
+
     def results_csv_loaded(self) -> bool:
         """Return whether required analysis CSV tables are loaded.
 
@@ -720,17 +744,35 @@ class AcqAnalysisSet:
                 return False
         return True
 
-    def unload_results_dfs(self) -> None:
-        """Drop loaded result DataFrames from every child analysis.
+    def _restore_dirty_analysis_table(self, analysis: BaseAnalysis) -> None:
+        """Rebuild a dirty analysis table from in-memory state when needed.
 
-        JSON summaries, detection parameters, analysis identities, and dirty
-        state are preserved. This supports CloudScope's lazy unload workflow
-        without removing analysis rows from the file tree.
+        Args:
+            analysis: Dirty analysis whose unsaved results must be kept.
         """
+        if analysis.result.table is not None:
+            return
+        if isinstance(analysis, EventAnalysis):
+            analysis.table_with_bookkeeping()
+
+    def _release_clean_result_tables(self) -> None:
+        """Drop result tables for clean analyses and keep dirty tables."""
         for analysis in self._analyses.values():
+            if analysis.is_dirty():
+                self._restore_dirty_analysis_table(analysis)
+                continue
             analysis.result.table = None
         self._results_csv_loaded = False
-        self.set_clean()
+
+    def unload_results_dfs(self) -> None:
+        """Drop loaded result DataFrames from clean child analyses.
+
+        JSON summaries, detection parameters, analysis identities, dirty flags,
+        and unsaved result tables are preserved. Clean analyses release their
+        tables so CloudScope can lazy-unload without removing analysis rows
+        from the file tree.
+        """
+        self._release_clean_result_tables()
 
     def mark_results_csv_unloaded(self) -> None:
         """Mark lazy result tables as not fully loaded without clearing tables.
@@ -760,8 +802,11 @@ class AcqAnalysisSet:
             if csv_path.exists() and analysis_name not in tables_by_name:
                 tables_by_name[analysis_name] = pd.read_csv(csv_path)
 
-        self.unload_results_dfs()
+        self._release_clean_result_tables()
         for analysis in self._analyses.values():
+            if analysis.is_dirty():
+                self._restore_dirty_analysis_table(analysis)
+                continue
             table = tables_by_name.get(analysis.key.analysis_name)
             if table is None:
                 continue
@@ -783,7 +828,6 @@ class AcqAnalysisSet:
             analysis.after_result_table_loaded()
 
         self._results_csv_loaded = True
-        self.set_clean()
 
 
     def results_tables_by_name(self) -> dict[str, pd.DataFrame]:
@@ -822,8 +866,11 @@ class AcqAnalysisSet:
 
     def load_results_tables_by_name(self, tables_by_name: dict[str, pd.DataFrame]) -> None:
         """Hydrate child analysis result tables from combined tables by name."""
-        self.unload_results_dfs()
+        self._release_clean_result_tables()
         for analysis in self._analyses.values():
+            if analysis.is_dirty():
+                self._restore_dirty_analysis_table(analysis)
+                continue
             table = tables_by_name.get(analysis.key.analysis_name)
             if table is None:
                 continue
@@ -842,7 +889,6 @@ class AcqAnalysisSet:
             analysis.result.table = sub.drop(columns=["channel", "roi_id"])
             analysis.after_result_table_loaded()
         self._results_csv_loaded = True
-        self.set_clean()
 
     def load_results_tables_from_directory(self, directory: str | Path) -> None:
         """Load combined CSV tables from ``directory`` into existing analyses."""
@@ -865,12 +911,13 @@ class AcqAnalysisSet:
         Raises:
             ValueError: If one analysis type produces inconsistent table columns.
         """
+        source = Path(source_path)
         if not self._results_csv_loaded and any(
             analysis.result.table is None for analysis in self._analyses.values()
         ):
+            self._save_changed_events(source)
             return
 
-        source = Path(source_path)
         tables_by_name: dict[str, list[pd.DataFrame]] = {}
 
         for analysis in self._analyses.values():
@@ -891,6 +938,27 @@ class AcqAnalysisSet:
 
         for analysis_name in existing_names - set(tables_by_name.keys()):
             self.analysis_csv_path(source, analysis_name).unlink(missing_ok=True)
+
+    def _save_changed_events(self, source: Path) -> None:
+        """Save edited event rows after batch releases the parent velocity table."""
+        changed = [
+            child for child in self._analyses.values()
+            if isinstance(child, EventAnalysis) and child.is_dirty()
+        ]
+        if not changed:
+            return
+        path = self.analysis_csv_path(source, EventAnalysis.analysis_name)
+        tables = [child.table_with_bookkeeping() for child in changed]
+        if path.exists():
+            # The CSV is shared across ROIs, including ones still unloaded.
+            saved = pd.read_csv(path)
+            for child in changed:
+                mask = (saved["channel"] == child.key.channel) & (saved["roi_id"] == child.key.roi_id)
+                saved = saved.loc[~mask]
+            if not saved.empty:
+                tables.append(saved)
+        self._validate_same_columns(EventAnalysis.analysis_name, tables)
+        pd.concat(tables, ignore_index=True).to_csv(path, index=False)
 
     @staticmethod
     def analysis_csv_path(source_path: str | Path, analysis_name: str) -> Path:

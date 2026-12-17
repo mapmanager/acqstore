@@ -139,6 +139,7 @@ def load_native_analysis_resources(
         absolute = join_store_path(store_root, *table_path.split("/"))
         if not path_exists(absolute):
             raise FileNotFoundError(f"Native Zarr analysis table is missing: {absolute}")
+        if analysis.is_dirty():
+            continue
         analysis.result.table = read_dataframe_csv(absolute)
     analysis_set._results_csv_loaded = True
-    analysis_set.set_clean()

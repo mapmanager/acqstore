@@ -16,6 +16,7 @@ import threading
 from typing import TYPE_CHECKING
 
 from acqstore.acq_image.analysis.batch.types import BatchFileOutcome, BatchFileResult
+from acqstore.acq_image.analysis.event_analysis.event_analysis import EventAnalysis
 from acqstore.acq_image.analysis.model import (
     AnalysisCancelled,
     AnalysisKey,
@@ -32,7 +33,7 @@ RADON_VELOCITY_ANALYSIS_NAME = RadonVelocityAnalysis.analysis_name
 
 
 def process_dependent_on_radon_file(
-    acq_image: "AcqImage",
+    acq_image: AcqImage,
     *,
     cancel_event: threading.Event,
     analysis_name: str,
@@ -92,11 +93,11 @@ def process_dependent_on_radon_file(
     # Gate on parent plot data, not the coarse analysis_csv_loaded flag. That
     # flag can stay True after a partial table release (or on backends without
     # traditional CSV paths) even when this ROI's velocity series is unloaded.
-    loaded_here = False
-    if parent.get_plot_data() is None:
+    # EventAnalysis loads missing velocity and saved event rows together.
+    loaded_here = parent.result.table is None
+    if loaded_here and analysis_name != EventAnalysis.analysis_name:
         try:
             acq_image.load_analysis_csv()
-            loaded_here = True
         except Exception as exc:
             return _result(
                 acq_image,
@@ -169,7 +170,7 @@ def process_dependent_on_radon_file(
 
 
 def _result(
-    acq_image: "AcqImage",
+    acq_image: AcqImage,
     *,
     analysis_name: str,
     channel: int,

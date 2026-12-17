@@ -49,6 +49,7 @@ from .supported_import_extensions import (
 )
 from .acq_analysis_set import AcqAnalysisSet
 from .analysis.data_provider import AcqImageAnalysisDataProvider
+from .analysis.model import AnalysisKey
 from .image_contrast import ImageContrast, contrast_clip_min_max
 from .tree_rows import (
     ACQ_TREE_ANALYSIS_CHANNEL_FIELD,
@@ -1108,12 +1109,16 @@ class AcqImage:
         self._images.unload_image_data()
         self._pixels = None
 
-    def load_analysis_csv(self) -> None:
+    def load_analysis_csv(self, *, only: list[AnalysisKey] | None = None) -> None:
         """Load lazy tabular analysis results from the configured persistence backend.
 
         The public method name is retained for compatibility even though NWB
         stores the same logical tables as ``DynamicTable`` objects rather than
         CSV files.
+
+        Args:
+            only: Hydrate only these inputs, preserving other in-memory results
+                and dirty flags. Omit for the usual full reload.
 
         Returns:
             None.
@@ -1125,7 +1130,28 @@ class AcqImage:
         self._require_file_backed('load analysis CSV state')
         if self._persistence_backend is None:
             raise RuntimeError(f'No persistence backend is configured for {self.file_id!r}')
-        self._persistence_backend.load_analysis_tables(self._acq_analysis_set)
+        if only is None:
+            self._persistence_backend.load_analysis_tables(self._acq_analysis_set)
+            return
+        # Persistence backends clear their destination. Stage reads separately
+        # so a missing input cannot overwrite an unsaved analysis on another ROI.
+        current = self._acq_analysis_set
+        staged = current.empty_result_copy()
+        self._persistence_backend.load_analysis_tables(staged)
+        for key in only:
+            table = staged.get_required(key).result.table
+            if table is None:
+                raise ValueError(f'Missing saved analysis table for {key}')
+            target = current.get_required(key)
+            if target.result.table is not None and target.is_dirty():
+                continue
+            get_events = getattr(target, "get_events", None)
+            if target.is_dirty() and callable(get_events) and get_events():
+                if target.result.table is None:
+                    target.table_with_bookkeeping()
+                continue
+            target.result.table = table
+            target.after_result_table_loaded()
 
     def unload_analysis_csv(self) -> None:
         """Unload all analysis CSV-backed result tables from child analyses."""
