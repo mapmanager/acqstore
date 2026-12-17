@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+import tifffile
 
 from acqstore.acq_image.acq_analysis_set import AcqAnalysisSet
+from acqstore.acq_image.acq_image import AcqImage
 from acqstore.acq_image.analysis.batch.event_batch_strategy import EventBatchStrategy
 from acqstore.acq_image.analysis.batch.heart_rate_batch_strategy import HeartRateBatchStrategy
 from acqstore.acq_image.analysis.batch.preview import (
@@ -47,7 +50,7 @@ class FakeAcqImage:
         """Mirror real AcqImage via the analysis-set loaded flag."""
         return self.analysis_set.results_csv_loaded()
 
-    def load_analysis_csv(self) -> None:
+    def load_analysis_csv(self, *, only: list[AnalysisKey] | None = None) -> None:
         self.load_analysis_csv_calls += 1
         if self._lazy_velocity_table is not None:
             for analysis in self.analysis_set.as_list():
@@ -233,6 +236,21 @@ def test_heart_rate_batch_runs_with_parent() -> None:
     assert hr.result.summary
 
 
+def test_preview_dependent_marks_missing_roi() -> None:
+    """Dependent preview should skip files that lack the requested ROI."""
+    acq = FakeAcqImage("/tmp/a.oir")
+
+    rows = preview_dependent_batch_rows(
+        [acq],
+        analysis_name="event",
+        roi_id=1,
+        channel=0,
+    )
+
+    assert rows[0].outcome is BatchPreviewOutcome.SKIPPED_MISSING_ROI
+    assert rows[0].message == "ROI 1 not in file"
+
+
 def test_preview_dependent_marks_missing_parent() -> None:
     """Dependent preview should skip files without a parent analysis record."""
     acq = FakeAcqImage("/tmp/a.oir")
@@ -289,3 +307,41 @@ def test_rerun_dependents_of_runs_event_and_heart_rate() -> None:
 
     assert set(rerun) == {event.key, hr.key}
     assert hr.result.summary
+
+
+def test_event_batch_save_preserves_other_lazy_rois(tmp_path: Path) -> None:
+    """After batch releases velocity, saving still persists only the changed events."""
+    path = tmp_path / "lazy.tif"
+    tifffile.imwrite(path, np.zeros((10, 20), dtype=np.uint8))
+    source = AcqImage(str(path))
+    keys = []
+    for _ in range(2):
+        roi = source.rois.create_rect_roi()
+        parent = source.analysis_set.create("radon_velocity", channel=0, roi_id=roi.roi_id)
+        parent.result.table = pd.DataFrame({"time_s": np.arange(8) / 10, "velocity": [1.0] * 4 + [2.0] * 4})
+        event = source.analysis_set.create("event", channel=0, roi_id=roi.roi_id)
+        event.add_event(0, 0.1, plot_data=parent.get_plot_data())
+        keys.append(event.key)
+    source.save()
+    velocity_path = AcqAnalysisSet.analysis_csv_path(path, "radon_velocity")
+    original = velocity_path.read_bytes()
+    for threshold, expected in [(0.5, 2), (5.0, 1)]:
+        acq = AcqImage(str(path), load_analysis_csv=False)
+        strategy = EventBatchStrategy(
+            channel=0,
+            roi_mode=RoiBatchMode.ANALYZE_EXISTING_ROI,
+            roi_id=keys[0].roi_id,
+            detection_params={"window_sec": 0.2, "min_change_mm_s": threshold},
+        )
+        result = strategy.process_file(acq, cancel_event=threading.Event())
+        assert result.outcome == BatchFileOutcome.OK, result.message
+        assert not acq.analysis_csv_loaded
+        acq.save()
+        assert velocity_path.read_bytes() == original
+        reopened = AcqImage(str(path))
+        first, second = [reopened.analysis_set.get_required(key) for key in keys]
+        assert len(first.get_events()) == expected
+        assert first.get_events()[0].event_type == "user"
+        assert first.detection_params["min_change_mm_s"] == threshold
+        assert len(second.get_events()) == 1
+        assert second.get_events()[0].event_type == "user"
