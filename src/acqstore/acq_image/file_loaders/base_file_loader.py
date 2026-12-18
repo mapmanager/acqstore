@@ -94,7 +94,7 @@ class ImageHeader:
         labels = tuple("Pixels" for _ in range(n))
         return units, labels
 
-    def with_coerced_physical_calibration(self) -> "ImageHeader":
+    def with_coerced_physical_calibration(self) -> ImageHeader:
         """Return a copy with physical units and labels aligned to :attr:`dims`.
 
         This is the canonical place where invalid or missing per-axis calibration
