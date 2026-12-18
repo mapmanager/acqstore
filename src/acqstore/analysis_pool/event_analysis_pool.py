@@ -1,10 +1,10 @@
 """Event-interval pool for AcqImageList collections.
 
 The event pool is a backend DataFrame cache owned by an ``AcqImageList``. It has
-one or more rows per acquisition image/channel/ROI: one row for each stored
-event, one explicit ``no_events`` row when an event analysis exists with zero
-events, and one ``not_analyzed`` seed row when no event analysis exists for that
-selection.
+rows only for acquisition image/channel/ROI selections that have an
+``EventAnalysis``: one row for each stored event, or one explicit ``no_events``
+row when the analysis found zero events. Selections without event analysis have
+no rows.
 
 The pool uses the pool-facing API on ``EventAnalysis``. Per-event rows are
 persisted on ``EventAnalysis.result.table`` / CSV; collection export and
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 import pandas as pd
@@ -23,7 +23,13 @@ import pandas as pd
 from acqstore.acq_image.analysis.event_analysis.event_analysis import EventAnalysis
 from acqstore.acq_image.analysis.model import AnalysisKey, AnalysisTableColumn
 from acqstore.acq_image.metadata import EXPERIMENT_METADATA_SCHEMA, ExperimentMetadata
-from acqstore.analysis_pool.base_analysis_pool import pool_base_column_schema
+from acqstore.analysis_pool.base_analysis_pool import (
+    POOL_ROW_ID_COLUMN,
+    PoolSelectionKey,
+    pool_base_column_schema,
+    require_pool_value_types,
+    selection_for_pool_row_id,
+)
 from acqstore.schema import ValueType
 
 if TYPE_CHECKING:
@@ -37,9 +43,16 @@ class EventAnalysisPool:
     Args:
         acq_image_list: Collection that owns this pool.
 
+    Attributes:
+        row_id_column: Name of the unique row-identity column.
+        row_type_column: Column holding ``"event"`` or ``"no_events"``.
+
     Raises:
-        ValueError: If pool column names collide.
+        ValueError: If pool column names collide or a column lacks a
+            ``value_type``.
     """
+
+    row_id_column: ClassVar[str] = POOL_ROW_ID_COLUMN
 
     experiment_metadata_columns: tuple[str, ...] = (
         "treatment",
@@ -116,18 +129,23 @@ class EventAnalysisPool:
 
         Returns:
             Tuple of ``AnalysisTableColumn`` entries matching pool column order.
+
+        Raises:
+            ValueError: If any pool column does not declare a ``value_type``.
         """
-        return (
+        return require_pool_value_types(
+            cls.__name__,
             pool_base_column_schema(cls.base_columns)
             + EventAnalysis.get_summary_column_schema()
             + (
                 AnalysisTableColumn(
                     name=cls.row_type_column,
+                    value_type=ValueType.ENUM,
                     axis_label="Event row type",
                     visible=True,
                 ),
             )
-            + EventAnalysis.get_table_column_schema()
+            + EventAnalysis.get_table_column_schema(),
         )
 
     @classmethod
@@ -216,6 +234,20 @@ class EventAnalysisPool:
         if not mask.any():
             return ()
         return tuple(self._df.loc[mask, "pool_row_id"].astype(str).tolist())
+
+    def selection_for_row_id(self, row_id: str) -> PoolSelectionKey:
+        """Return the backend selection identity of one pool row.
+
+        Args:
+            row_id: ``pool_row_id`` value present in the pool.
+
+        Returns:
+            ``(file_id, channel, roi_id)`` identity of the row.
+
+        Raises:
+            KeyError: If no row has ``row_id``.
+        """
+        return selection_for_pool_row_id(self._df, row_id)
 
     def rebuild(self) -> None:
         """Rebuild the entire pool from the current ``AcqImageList`` state.
@@ -350,43 +382,41 @@ class EventAnalysisPool:
         return acq_image
 
     def _iter_selection_keys(self, acq_image: AcqImage) -> list[tuple[int, int]]:
-        keys: set[tuple[int, int]] = set()
-        for channel in self._iter_channels(acq_image):
-            for roi_id in self._iter_roi_ids(acq_image):
-                keys.add((int(channel), int(roi_id)))
+        """Return sorted ``(channel, roi_id)`` keys that have an event analysis.
+
+        Args:
+            acq_image: Acquisition image to scan.
+
+        Returns:
+            Sorted selection keys for which ``EventAnalysis`` exists.
+        """
         analysis_set = getattr(acq_image, "analysis_set", None)
-        if analysis_set is not None:
-            for analysis in analysis_set.as_list():
-                if analysis.key.analysis_name == EventAnalysis.analysis_name:
-                    keys.add((int(analysis.key.channel), int(analysis.key.roi_id)))
-        return sorted(keys)
-
-    def _iter_channels(self, acq_image: AcqImage) -> Sequence[int]:
-        images = getattr(acq_image, "images", None)
-        channels = getattr(images, "channels", None)
-        if callable(channels):
-            return tuple(int(channel) for channel in channels())
-        num_channels = getattr(images, "num_channels", None)
-        if num_channels is not None:
-            return tuple(range(int(num_channels)))
-        try:
-            schema_row = acq_image.get_schema_row()
-            return tuple(range(int(schema_row.get("num_channels", 0))))
-        except Exception:
-            return ()
-
-    def _iter_roi_ids(self, acq_image: AcqImage) -> Sequence[int]:
-        rois = getattr(acq_image, "rois", None)
-        get_roi_ids = getattr(rois, "get_roi_ids", None)
-        if callable(get_roi_ids):
-            return tuple(int(roi_id) for roi_id in get_roi_ids())
-        return ()
+        if analysis_set is None:
+            return []
+        return sorted(
+            {
+                (int(analysis.key.channel), int(analysis.key.roi_id))
+                for analysis in analysis_set.as_list()
+                if analysis.key.analysis_name == EventAnalysis.analysis_name
+            }
+        )
 
     def _build_rows(self, acq_image: AcqImage, *, channel: int, roi_id: int) -> list[dict[str, object]]:
-        base = self._build_base_row(acq_image, channel=channel, roi_id=roi_id)
+        """Return the pool rows for one selection.
+
+        Args:
+            acq_image: Acquisition image owning the selection.
+            channel: Zero-based channel index.
+            roi_id: ROI identifier.
+
+        Returns:
+            One row per event, one ``no_events`` row, or no rows when the
+            selection has no event analysis.
+        """
         analysis = self._event_analysis(acq_image, channel=channel, roi_id=roi_id)
         if analysis is None:
-            return [self._complete_row(base, {}, {}, event_row_type="not_analyzed")]
+            return []
+        base = self._build_base_row(acq_image, channel=channel, roi_id=roi_id)
         summary = analysis.get_pool_summary_values()
         event_rows = analysis.get_pool_event_rows()
         if not event_rows:

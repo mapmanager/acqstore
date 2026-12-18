@@ -13,14 +13,18 @@ from acqstore.analysis_pool.base_analysis_pool import AnalysisPool
 class VelocityAnalysisPool(AnalysisPool):
     """Flat pool for velocity, heart-rate, and event summaries.
 
-    The table has one row per loaded ``AcqImage``/channel/ROI selection. Base
+    The table has one row per loaded ``AcqImage``/channel/ROI selection that has
+    a ``RadonVelocityAnalysis``; selections without velocity analysis (including
+    diameter-analyzed ROIs, which are exclusive with velocity) have no row. Base
     acquisition columns are followed by analysis summary columns. Shared run
     metadata keys such as ``analysis_date`` are prefixed per spec
     (``velocity_analysis_date``, ``hr_analysis_date``). Metric keys that
     already include the spec prefix, such as ``velocity_mean``, are left
-    unchanged. Missing analyses leave their columns as ``pandas.NA``.
+    unchanged. Missing dependent analyses (heart rate, events) leave their
+    columns as ``pandas.NA``.
     """
 
+    row_analysis_cls = RadonVelocityAnalysis
     analysis_specs = (
         ("velocity", RadonVelocityAnalysis),
         ("hr", HeartRateAnalysis),

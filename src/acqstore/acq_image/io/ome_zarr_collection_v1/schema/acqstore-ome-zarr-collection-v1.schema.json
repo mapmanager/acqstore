@@ -474,7 +474,11 @@
         "unit": { "type": ["string", "null"] },
         "axis_label": { "type": ["string", "null"] },
         "category": { "type": ["string", "null"] },
-        "visible": { "type": "boolean" }
+        "visible": { "type": "boolean" },
+        "value_type": {
+          "description": "Semantic type of the column's non-missing values. Required by AcqStore for every analysis-pool column; optional for analysis result tables.",
+          "enum": ["str", "int", "float", "bool", "path", "enum", null]
+        }
       },
       "additionalProperties": false
     },

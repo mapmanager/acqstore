@@ -90,6 +90,7 @@ def test_export_writes_analysis_and_pool_columns_sidecars(
             'axis_label': None,
             'category': None,
             'visible': True,
+            'value_type': 'str',
         }
     )
     assert pool_columns == expected

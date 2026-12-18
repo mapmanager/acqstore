@@ -2,14 +2,22 @@
 
 Analysis pools live in ``acqstore`` because they are backend data-model objects,
 not GUI widgets. They provide a scripting-friendly, flat pandas DataFrame with
-one row per acquisition image/channel/ROI selection and one scalar value per
-column. CloudScope can consume the same DataFrame at runtime without knowing
-analysis-specific sidecar details.
+one row per acquisition image/channel/ROI selection that has the pool's row
+analysis, and one scalar value per column. CloudScope can consume the same
+DataFrame at runtime without knowing analysis-specific sidecar details.
+
+Main entry points:
+
+- :class:`AnalysisPool`: base class for one-row-per-selection pools.
+- :class:`PoolSelectionKey`: backend ``(file_id, channel, roi_id)`` identity of
+  a pool row, returned by ``selection_for_row_id`` on every pool.
+- :func:`require_pool_value_types`: shared check that every pool column
+  declares a ``value_type``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
@@ -49,23 +57,43 @@ def pool_column_name(prefix: str, summary_key: str) -> str:
     return f"{head}{summary_key}"
 
 
+POOL_ROW_ID_COLUMN = "pool_row_id"
+"""Name of the unique, stable row-identity column shared by every pool."""
+
+
+@dataclass(frozen=True, slots=True)
+class PoolSelectionKey:
+    """Backend selection identity of one pool row.
+
+    Attributes:
+        file_id: Stable acquisition-file identifier (the pool ``path`` column).
+        channel: Zero-based channel index.
+        roi_id: ROI identifier.
+    """
+
+    file_id: str
+    channel: int
+    roi_id: int
+
+
 # Non-experiment-metadata base columns: pool/UI rules (not FieldSchema).
 _POOL_BASE_COLUMN_SCHEMA: dict[str, AnalysisTableColumn] = {
-    "pool_row_id": AnalysisTableColumn(name="pool_row_id", visible=False),
-    "pool_row": AnalysisTableColumn(name="pool_row", visible=False),
-    "name": AnalysisTableColumn(name="name", axis_label="File", visible=True),
-    "path": AnalysisTableColumn(name="path", visible=False),
-    "parent": AnalysisTableColumn(name="parent", axis_label="Parent", visible=True),
+    POOL_ROW_ID_COLUMN: AnalysisTableColumn(name=POOL_ROW_ID_COLUMN, value_type=ValueType.STR, visible=False),
+    "pool_row": AnalysisTableColumn(name="pool_row", value_type=ValueType.INT, visible=False),
+    "name": AnalysisTableColumn(name="name", value_type=ValueType.STR, axis_label="File", visible=True),
+    "path": AnalysisTableColumn(name="path", value_type=ValueType.PATH, visible=False),
+    "parent": AnalysisTableColumn(name="parent", value_type=ValueType.STR, axis_label="Parent", visible=True),
     "grandparent": AnalysisTableColumn(
         name="grandparent",
+        value_type=ValueType.STR,
         axis_label="Grandparent",
         visible=True,
     ),
-    "accept": AnalysisTableColumn(name="accept", axis_label="Accept", visible=True),
-    "channel": AnalysisTableColumn(name="channel", axis_label="Channel", visible=True),
-    "roi_id": AnalysisTableColumn(name="roi_id", axis_label="ROI", visible=True),
-    "step_y": AnalysisTableColumn(name="step_y", visible=False),
-    "step_x": AnalysisTableColumn(name="step_x", visible=False),
+    "accept": AnalysisTableColumn(name="accept", value_type=ValueType.BOOL, axis_label="Accept", visible=True),
+    "channel": AnalysisTableColumn(name="channel", value_type=ValueType.INT, axis_label="Channel", visible=True),
+    "roi_id": AnalysisTableColumn(name="roi_id", value_type=ValueType.INT, axis_label="ROI", visible=True),
+    "step_y": AnalysisTableColumn(name="step_y", value_type=ValueType.FLOAT, visible=False),
+    "step_x": AnalysisTableColumn(name="step_x", value_type=ValueType.FLOAT, visible=False),
 }
 
 
@@ -96,6 +124,7 @@ def pool_base_column_schema(
                     axis_label=experiment_field.display_name,
                     category="Metadata",
                     visible=experiment_field.visible,
+                    value_type=experiment_field.value_type,
                 )
             )
             continue
@@ -107,13 +136,64 @@ def pool_base_column_schema(
     return tuple(columns)
 
 
+def require_pool_value_types(
+    pool_name: str,
+    columns: tuple[AnalysisTableColumn, ...],
+) -> tuple[AnalysisTableColumn, ...]:
+    """Return ``columns`` after checking each one declares a ``value_type``.
+
+    Pool consumers (plots, exports) rely on declared types instead of guessing
+    from pandas dtypes, so an undeclared pool column is a schema bug.
+
+    Args:
+        pool_name: Pool class name used in the error message.
+        columns: Complete ordered pool column schema.
+
+    Returns:
+        The unchanged ``columns`` tuple.
+
+    Raises:
+        ValueError: If any column has ``value_type`` set to ``None``.
+    """
+    missing = [column.name for column in columns if column.value_type is None]
+    if missing:
+        raise ValueError(f"{pool_name} columns must declare value_type; missing: {', '.join(missing)}")
+    return columns
+
+
+def selection_for_pool_row_id(df: pd.DataFrame, row_id: str) -> PoolSelectionKey:
+    """Return the backend selection identity of one pool row.
+
+    The identity is read from the row's ``path``, ``channel`` and ``roi_id``
+    columns; row-ID strings are never parsed.
+
+    Args:
+        df: Pool DataFrame containing ``pool_row_id``, ``path``, ``channel``
+            and ``roi_id`` columns.
+        row_id: ``pool_row_id`` value to look up.
+
+    Returns:
+        Selection identity of the matching row.
+
+    Raises:
+        KeyError: If no row has ``row_id``.
+    """
+    matches = df.loc[df[POOL_ROW_ID_COLUMN] == str(row_id)] if not df.empty else df
+    if matches.empty:
+        raise KeyError(f"pool row id not found: {row_id!r}")
+    row = matches.iloc[0]
+    return PoolSelectionKey(file_id=str(row["path"]), channel=int(row["channel"]), roi_id=int(row["roi_id"]))
+
+
 class AnalysisPool:
     """Flat summary table owned by an ``AcqImageList``.
 
     ``AnalysisPool`` is the base class for concrete collection-level tables such
     as ``VelocityAnalysisPool``. It owns the DataFrame, row identity, row
     refresh/removal behavior, and CSV export. Derived classes define which
-    analysis types contribute summary columns.
+    analysis types contribute summary columns and which analysis defines rows:
+    a ``(file, channel, roi_id)`` selection has a row only when
+    ``row_analysis_cls`` exists for it.
 
     The pool does not run analysis and is not a persistence source of truth. It
     reflects state already present in each ``AcqImage`` analysis set, especially
@@ -122,8 +202,17 @@ class AnalysisPool:
 
     Args:
         acq_image_list: Collection that owns this pool.
+
+    Attributes:
+        row_id_column: Name of the unique row-identity column.
+        row_analysis_cls: Analysis type whose presence defines pool rows.
+            Concrete pools must set it.
+        analysis_specs: ``(prefix, analysis_cls)`` pairs contributing summary
+            columns.
     """
 
+    row_id_column: ClassVar[str] = POOL_ROW_ID_COLUMN
+    row_analysis_cls: ClassVar[type[BaseAnalysis]]
     experiment_metadata_columns: tuple[str, ...] = (
         "treatment",
         "age",
@@ -211,6 +300,9 @@ class AnalysisPool:
 
         Returns:
             Tuple of ``AnalysisTableColumn`` entries matching pool column order.
+
+        Raises:
+            ValueError: If any pool column does not declare a ``value_type``.
         """
         analysis_columns: list[AnalysisTableColumn] = []
         for pool_column, summary_key, analysis_cls in cls.get_analysis_column_specs():
@@ -220,7 +312,10 @@ class AnalysisPool:
             }
             source = by_name.get(summary_key, AnalysisTableColumn(name=summary_key))
             analysis_columns.append(source.model_copy(update={"name": pool_column}))
-        return pool_base_column_schema(cls.base_columns) + tuple(analysis_columns)
+        return require_pool_value_types(
+            cls.__name__,
+            pool_base_column_schema(cls.base_columns) + tuple(analysis_columns),
+        )
 
     @classmethod
     def pool_column_schema_json(cls) -> list[dict[str, object]]:
@@ -260,7 +355,8 @@ class AnalysisPool:
                 pool. When false, return the live DataFrame.
 
         Returns:
-            Pool DataFrame with one row per ``(file, channel, roi_id)``.
+            Pool DataFrame with one row per ``(file, channel, roi_id)`` that has
+            ``row_analysis_cls``.
         """
         if copy:
             return self._df.copy()
@@ -281,7 +377,10 @@ class AnalysisPool:
         self._reset_display_row_numbers()
 
     def refresh_row(self, file_id: str, *, channel: int, roi_id: int) -> None:
-        """Create or replace one row from current ``AcqImage`` state.
+        """Create, replace, or remove one row from current ``AcqImage`` state.
+
+        The row is removed when the selection no longer has
+        ``row_analysis_cls``.
 
         Args:
             file_id: Stable acquisition-file identifier.
@@ -292,6 +391,9 @@ class AnalysisPool:
             KeyError: If ``file_id`` is not present in the owning list.
         """
         acq_image = self._get_required_acq_image(file_id)
+        if not self._has_row_analysis(acq_image, channel=int(channel), roi_id=int(roi_id)):
+            self.remove_row(file_id, channel=channel, roi_id=roi_id)
+            return
         row = self._build_row(acq_image, channel=int(channel), roi_id=int(roi_id))
         row_id = str(row["pool_row_id"])
         existing = self._df["pool_row_id"] == row_id if "pool_row_id" in self._df.columns else []
@@ -345,6 +447,36 @@ class AnalysisPool:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         self._df.to_csv(out_path, index=False)
 
+    def row_ids_for_selection(self, file_id: str, *, channel: int, roi_id: int) -> tuple[str, ...]:
+        """Return ``pool_row_id`` values for one file/channel/ROI selection.
+
+        Args:
+            file_id: Stable acquisition-file identifier.
+            channel: Zero-based channel index.
+            roi_id: ROI identifier.
+
+        Returns:
+            The matching row ID, or an empty tuple when the selection has no row.
+        """
+        row_id = self.build_pool_row_id(file_id, channel=channel, roi_id=roi_id)
+        if self._df.empty or not bool((self._df[POOL_ROW_ID_COLUMN] == row_id).any()):
+            return ()
+        return (row_id,)
+
+    def selection_for_row_id(self, row_id: str) -> PoolSelectionKey:
+        """Return the backend selection identity of one pool row.
+
+        Args:
+            row_id: ``pool_row_id`` value present in the pool.
+
+        Returns:
+            ``(file_id, channel, roi_id)`` identity of the row.
+
+        Raises:
+            KeyError: If no row has ``row_id``.
+        """
+        return selection_for_pool_row_id(self._df, row_id)
+
     @classmethod
     def build_pool_row_id(cls, file_id: str, *, channel: int, roi_id: int) -> str:
         """Return the canonical unique pool row identifier.
@@ -367,44 +499,38 @@ class AnalysisPool:
         return acq_image
 
     def _iter_selection_keys(self, acq_image: AcqImage) -> list[tuple[int, int]]:
-        keys: set[tuple[int, int]] = set()
-        for channel in self._iter_channels(acq_image):
-            for roi_id in self._iter_roi_ids(acq_image):
-                keys.add((int(channel), int(roi_id)))
+        """Return sorted ``(channel, roi_id)`` keys that have the row analysis.
 
+        Args:
+            acq_image: Acquisition image to scan.
+
+        Returns:
+            Sorted selection keys for which ``row_analysis_cls`` exists.
+        """
         analysis_set = getattr(acq_image, "analysis_set", None)
-        if analysis_set is not None:
-            for analysis in analysis_set.as_list():
-                if self._is_pool_analysis(analysis):
-                    keys.add((int(analysis.key.channel), int(analysis.key.roi_id)))
-        return sorted(keys)
-
-    def _iter_channels(self, acq_image: AcqImage) -> Sequence[int]:
-        images = getattr(acq_image, "images", None)
-        channels = getattr(images, "channels", None)
-        if callable(channels):
-            return tuple(int(channel) for channel in channels())
-        num_channels = getattr(images, "num_channels", None)
-        if num_channels is not None:
-            return tuple(range(int(num_channels)))
-        try:
-            schema_row = acq_image.get_schema_row()
-            return tuple(range(int(schema_row.get("num_channels", 0))))
-        except Exception:
-            return ()
-
-    def _iter_roi_ids(self, acq_image: AcqImage) -> Sequence[int]:
-        rois = getattr(acq_image, "rois", None)
-        get_roi_ids = getattr(rois, "get_roi_ids", None)
-        if callable(get_roi_ids):
-            return tuple(int(roi_id) for roi_id in get_roi_ids())
-        return ()
-
-    def _is_pool_analysis(self, analysis: BaseAnalysis) -> bool:
-        return any(
-            analysis.key.analysis_name == analysis_cls.analysis_name
-            for _, analysis_cls in self.analysis_specs
+        if analysis_set is None:
+            return []
+        row_analysis_name = self.row_analysis_cls.analysis_name
+        return sorted(
+            {
+                (int(analysis.key.channel), int(analysis.key.roi_id))
+                for analysis in analysis_set.as_list()
+                if analysis.key.analysis_name == row_analysis_name
+            }
         )
+
+    def _has_row_analysis(self, acq_image: AcqImage, *, channel: int, roi_id: int) -> bool:
+        """Return whether one selection has ``row_analysis_cls``.
+
+        Args:
+            acq_image: Acquisition image to inspect.
+            channel: Zero-based channel index.
+            roi_id: ROI identifier.
+
+        Returns:
+            True when the row-defining analysis exists for the selection.
+        """
+        return (int(channel), int(roi_id)) in self._iter_selection_keys(acq_image)
 
     def _build_row(self, acq_image: AcqImage, *, channel: int, roi_id: int) -> dict[str, object]:
         base = self._build_base_row(acq_image, channel=channel, roi_id=roi_id)

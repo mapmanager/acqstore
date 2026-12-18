@@ -25,6 +25,8 @@ from typing import Any, ClassVar, Literal, Union, get_args, get_origin, TYPE_CHE
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
+from acqstore.schema import ValueType
+
 if TYPE_CHECKING:
     from acqstore.acq_image.analysis.data_provider import AnalysisDataProvider
 
@@ -129,6 +131,9 @@ class AnalysisTableColumn(BaseModel):
         axis_label: Optional axis/legend label for plots and sidecars.
         category: Optional GUI grouping label for related columns.
         visible: Whether GUIs should show the column by default.
+        value_type: Semantic type of the column's non-missing values. Optional
+            on the model so result tables can adopt it incrementally; analysis
+            pools require it for every pool column.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -139,6 +144,7 @@ class AnalysisTableColumn(BaseModel):
     axis_label: str | None = None
     category: str | None = None
     visible: bool = True
+    value_type: ValueType | None = None
 
 
 def detection_field(

@@ -1,13 +1,27 @@
 """Tests for collection pool column descriptor schemas."""
 
-from acqstore.acq_image.analysis.event_analysis.event_analysis import EventAnalysis
+import numpy as np
+import pandas as pd
+import pytest
+
+from acqstore.acq_image.analysis.event_analysis.event_analysis import (
+    AcqImageEvent,
+    EventAnalysis,
+    EventType,
+)
 from acqstore.acq_image.analysis.heart_rate_analysis.heart_rate_analysis import (
     HeartRateAnalysis,
 )
+from acqstore.acq_image.analysis.model import AnalysisPlotData, AnalysisTableColumn
+from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis import (
+    RadonVelocityAnalysis,
+)
 from acqstore.acq_image.metadata import EXPERIMENT_METADATA_SCHEMA
+from acqstore.analysis_pool.base_analysis_pool import require_pool_value_types
 from acqstore.analysis_pool.event_analysis_pool import EventAnalysisPool
 from acqstore.analysis_pool.sum_intensity_analysis_pool import SumIntensityAnalysisPool
 from acqstore.analysis_pool.velocity_analysis_pool import VelocityAnalysisPool
+from acqstore.schema import ValueType
 
 
 def test_velocity_pool_column_schema_matches_names() -> None:
@@ -119,3 +133,103 @@ def test_event_pool_scientific_columns_visible_with_labels() -> None:
     assert by_name["post_cv"].visible is True
     assert by_name["event_row_type"].axis_label == "Event row type"
     assert by_name["condition"].category == "Metadata"
+
+
+
+class _KymographProvider:
+    """Deterministic kymograph provider so velocity/HR/event analyses really run."""
+
+    def get_roi_image(self, channel: int, roi_id: int) -> np.ndarray:
+        _ = channel, roi_id
+        image = np.zeros((96, 32), dtype=np.float32)
+        y, x = np.indices(image.shape)
+        image += np.sin((x + y) / 8.0) * 100.0 + 200.0
+        image[:, 12:20] = 180.0
+        return image
+
+    def get_image_physical_units(self) -> tuple[float, float]:
+        return (0.001, 0.2)
+
+
+def _assert_value_matches(column: AnalysisTableColumn, value: object) -> None:
+    """Assert one real, non-missing value is compatible with its declared type."""
+    if value is None or value is pd.NA:
+        return
+    value_type = column.value_type
+    if value_type in (ValueType.STR, ValueType.PATH, ValueType.ENUM):
+        assert isinstance(value, str), (column.name, value)
+    elif value_type is ValueType.BOOL:
+        assert isinstance(value, bool), (column.name, value)
+    elif value_type is ValueType.INT:
+        assert isinstance(value, int) and not isinstance(value, bool), (column.name, value)
+    elif value_type is ValueType.FLOAT:
+        # Python ints are acceptable float values (e.g. an exact 0); bools are not.
+        assert isinstance(value, (int, float)) and not isinstance(value, bool), (column.name, value)
+    else:  # pragma: no cover - guards against new ValueType members
+        raise AssertionError(f"unhandled value_type {value_type!r} for {column.name}")
+
+
+@pytest.mark.parametrize("pool_cls", [VelocityAnalysisPool, EventAnalysisPool])
+def test_every_pool_column_declares_value_type(pool_cls: type) -> None:
+    """Pool consumers rely on declared types, so none may be missing."""
+    schema = pool_cls.pool_column_schema()
+    assert all(column.value_type is not None for column in schema)
+    assert all("value_type" in column for column in pool_cls.pool_column_schema_json())
+
+
+def test_require_pool_value_types_names_missing_columns() -> None:
+    """An undeclared pool column fails clearly instead of being guessed."""
+    columns = (
+        AnalysisTableColumn(name="ok", value_type=ValueType.INT),
+        AnalysisTableColumn(name="untyped"),
+    )
+    with pytest.raises(ValueError, match="untyped"):
+        require_pool_value_types("FakePool", columns)
+
+
+def test_experiment_metadata_pool_columns_reuse_field_value_type() -> None:
+    """Experiment-metadata pool columns take value_type from FieldSchema."""
+    by_name = {column.name: column for column in VelocityAnalysisPool.pool_column_schema()}
+    fields = {field.name: field for field in EXPERIMENT_METADATA_SCHEMA.fields}
+    for name in ("condition", "age", "branch_order", "depth"):
+        assert by_name[name].value_type is fields[name].value_type
+
+
+def test_declared_summary_value_types_match_real_analysis_runs() -> None:
+    """Values produced by real velocity, HR and event runs match declared types."""
+    provider = _KymographProvider()
+    velocity = RadonVelocityAnalysis(channel=0, roi_id=1, detection_params={"window_width": 16})
+    velocity.set_execution_options(use_multiprocessing=False)
+    velocity.run(provider)
+    heart_rate = HeartRateAnalysis(channel=0, roi_id=1)
+    heart_rate.run(provider, dependencies={"radon_velocity": velocity})
+    event = EventAnalysis(channel=0, roi_id=1)
+    event.run(provider, dependencies={"radon_velocity": velocity})
+
+    for analysis in (velocity, heart_rate):
+        values = analysis.get_summary_values()
+        for column in type(analysis).get_summary_column_schema():
+            _assert_value_matches(column, values[column.name])
+    event_values = event.get_pool_summary_values()
+    for column in EventAnalysis.get_summary_column_schema():
+        _assert_value_matches(column, event_values[column.name])
+
+
+def test_declared_event_row_value_types_match_real_event_rows() -> None:
+    """Flattened per-event rows match the declared event table value types."""
+    plot_data = AnalysisPlotData(
+        x=(0.0, 0.5, 1.0, 1.5, 2.0),
+        y=(1.0, 2.0, 3.0, 2.0, 1.0),
+        x_label="Time (s)",
+        y_label="Velocity",
+    )
+    event = EventAnalysis(channel=0, roi_id=1)
+    event.add_event(0.0, 0.5, plot_data=plot_data, event_type=EventType.USER)
+    event.add_events([AcqImageEvent(2, 0.5, 2.0, EventType.RISE).with_stats(plot_data, 1.0)])
+
+    rows = event.get_pool_event_rows()
+    assert len(rows) == 2
+    by_name = {column.name: column for column in EventAnalysis.get_table_column_schema()}
+    for row in rows:
+        for name, value in row.items():
+            _assert_value_matches(by_name[name], value)

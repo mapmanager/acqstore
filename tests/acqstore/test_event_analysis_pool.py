@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from acqstore.acq_image.acq_analysis_set import AcqAnalysisSet
 from acqstore.acq_image.acq_image_list import AcqImageList
@@ -19,6 +20,7 @@ from acqstore.acq_image.analysis.velocity_analysis.radon_velocity_analysis impor
 )
 from acqstore.acq_image.metadata import ExperimentMetadata
 from acqstore.analysis_pool.event_analysis_pool import EventAnalysisPool
+from acqstore.analysis_pool.base_analysis_pool import PoolSelectionKey
 
 
 class _SingleChannelImages:
@@ -147,17 +149,33 @@ def test_pool_event_rows_flatten_stats() -> None:
     assert set(row) == set(EventAnalysis.get_pool_event_columns())
 
 
-def test_event_pool_creates_not_analyzed_seed_row(tmp_path: Path) -> None:
-    """Selections without event analysis should be visible as not_analyzed."""
+def test_event_pool_has_no_rows_without_event_analysis(tmp_path: Path) -> None:
+    """Selections without event analysis have no event-pool rows."""
     file_path = tmp_path / "sample.tif"
     file_path.write_text("")
     images = AcqImageList(str(file_path), file_factory=_PoolFakeAcqImage)
 
     assert hasattr(images, "event_analysis_pool")
     df = images.event_analysis_pool.get_dataframe()
-    assert len(df) == 1
-    assert df.loc[0, "event_row_type"] == "not_analyzed"
-    assert pd.isna(df.loc[0, "num_events"])
+    assert df.empty
+    assert list(df.columns) == list(EventAnalysisPool.pool_column_names())
+
+
+def test_event_pool_selection_for_row_id_round_trip(tmp_path: Path) -> None:
+    """Event row IDs map back to their file/channel/ROI selection."""
+    file_path = tmp_path / "sample.tif"
+    file_path.write_text("")
+    images = AcqImageList(str(file_path), file_factory=_PoolFakeAcqImage)
+    acq = images.get_file_by_index(0)
+    _add_event_analysis(acq, ())
+    pool = images.event_analysis_pool
+    pool.refresh_rows(acq.file_id, channel=0, roi_id=1)
+
+    assert pool.row_id_column == "pool_row_id"
+    (row_id,) = pool.row_ids_for_selection(acq.file_id, channel=0, roi_id=1, event_row_types=())
+    assert pool.selection_for_row_id(row_id) == PoolSelectionKey(file_id=acq.file_id, channel=0, roi_id=1)
+    with pytest.raises(KeyError):
+        pool.selection_for_row_id("missing")
 
 
 def test_event_pool_creates_one_row_for_zero_events(tmp_path: Path) -> None:

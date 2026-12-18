@@ -29,6 +29,7 @@ from acqstore.acq_image.roi import LineROI, RectROI
 from acqstore.analysis_pool.event_analysis_pool import EventAnalysisPool
 from acqstore.analysis_pool.sum_intensity_analysis_pool import SumIntensityAnalysisPool
 from acqstore.analysis_pool.velocity_analysis_pool import VelocityAnalysisPool
+from acqstore.schema import ValueType
 
 from .export_options import CollectionV1ExportOptions
 from .plot_config_templates import (
@@ -59,6 +60,7 @@ _ANALYSIS_BOOKKEEPING_COLUMNS: tuple[AnalysisTableColumn, ...] = (
 _COLLECTION_IMAGE_ID_COLUMN = AnalysisTableColumn(
     name='acq_image_id',
     description='Opaque collection member image identifier.',
+    value_type=ValueType.STR,
 )
 _COLLECTION_TRAILING_ID_COLUMNS = ('pool_row_id', 'acq_image_id')
 _POOL_COLUMN_SCHEMA_JSON = {

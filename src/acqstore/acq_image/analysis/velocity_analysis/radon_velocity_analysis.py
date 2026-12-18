@@ -24,6 +24,7 @@ from acqstore.acq_image.analysis.model import (
     detection_field,
 )
 from acqstore.acq_image.analysis.registry import register_analysis_class
+from acqstore.schema import ValueType
 from acqstore.acq_image.analysis.velocity_analysis.radon_core import (
     RadonVelocityCancelled,
     run_radon_velocity,
@@ -104,23 +105,26 @@ class RadonVelocityAnalysis(BaseAnalysis):
     analysis_name = "radon_velocity"
     analysis_version = 1
     summary_column_schema: ClassVar[tuple[AnalysisTableColumn, ...]] = (
-        AnalysisTableColumn(name="analysis_date", category="Velocity", visible=False),
-        AnalysisTableColumn(name="analysis_time", category="Velocity", visible=False),
-        AnalysisTableColumn(name="analysis_version", category="Velocity", visible=False),
+        AnalysisTableColumn(name="analysis_date", value_type=ValueType.STR, category="Velocity", visible=False),
+        AnalysisTableColumn(name="analysis_time", value_type=ValueType.STR, category="Velocity", visible=False),
+        AnalysisTableColumn(name="analysis_version", value_type=ValueType.INT, category="Velocity", visible=False),
         AnalysisTableColumn(
             name=VELOCITY_SOURCE_SUMMARY_KEY,
+            value_type=ValueType.STR,
             axis_label="Velocity source",
             category="Velocity",
             visible=True,
         ),
         AnalysisTableColumn(
             name="num_windows",
+            value_type=ValueType.INT,
             axis_label="Velocity windows",
             category="Velocity",
             visible=True,
         ),
         AnalysisTableColumn(
             name="velocity_mean",
+            value_type=ValueType.FLOAT,
             axis_label="Velocity mean",
             unit="mm/s",
             category="Velocity",
@@ -128,6 +132,7 @@ class RadonVelocityAnalysis(BaseAnalysis):
         ),
         AnalysisTableColumn(
             name="velocity_median",
+            value_type=ValueType.FLOAT,
             axis_label="Velocity median",
             unit="mm/s",
             category="Velocity",
@@ -135,24 +140,28 @@ class RadonVelocityAnalysis(BaseAnalysis):
         ),
         AnalysisTableColumn(
             name="velocity_cv",
+            value_type=ValueType.FLOAT,
             axis_label="Velocity CV",
             category="Velocity",
             visible=True,
         ),
         AnalysisTableColumn(
             name="velocity_n_valid",
+            value_type=ValueType.INT,
             axis_label="Velocity valid windows",
             category="Velocity",
             visible=True,
         ),
         AnalysisTableColumn(
             name="velocity_n_missing",
+            value_type=ValueType.INT,
             axis_label="Velocity missing windows",
             category="Velocity",
             visible=True,
         ),
         AnalysisTableColumn(
             name="velocity_valid_frac",
+            value_type=ValueType.FLOAT,
             axis_label="Velocity valid fraction",
             category="Velocity",
             visible=True,

@@ -34,6 +34,7 @@ from acqstore.acq_image.analysis.model import (
     detection_field,
 )
 from acqstore.acq_image.analysis.registry import register_analysis_class
+from acqstore.schema import ValueType
 
 
 RADON_VELOCITY_ANALYSIS_NAME = "radon_velocity"
@@ -537,49 +538,56 @@ class EventAnalysis(BaseAnalysis):
     analysis_name = "event"
     analysis_version = EVENT_SUMMARY_VERSION
     summary_column_schema: ClassVar[tuple[AnalysisTableColumn, ...]] = (
-        AnalysisTableColumn(name="analysis_date", category="Event", visible=False),
-        AnalysisTableColumn(name="analysis_time", category="Event", visible=False),
-        AnalysisTableColumn(name="analysis_version", category="Event", visible=False),
-        AnalysisTableColumn(name="version", category="Event", visible=False),
-        AnalysisTableColumn(name="parent_analysis_name", category="Event", visible=False),
+        AnalysisTableColumn(name="analysis_date", value_type=ValueType.STR, category="Event", visible=False),
+        AnalysisTableColumn(name="analysis_time", value_type=ValueType.STR, category="Event", visible=False),
+        AnalysisTableColumn(name="analysis_version", value_type=ValueType.INT, category="Event", visible=False),
+        AnalysisTableColumn(name="version", value_type=ValueType.INT, category="Event", visible=False),
+        AnalysisTableColumn(name="parent_analysis_name", value_type=ValueType.STR, category="Event", visible=False),
         AnalysisTableColumn(
             name="num_events",
+            value_type=ValueType.INT,
             axis_label="Number of events",
             category="Event",
             visible=True,
         ),
         AnalysisTableColumn(
             name="user_events",
+            value_type=ValueType.INT,
             axis_label="Number of user events",
             category="Event",
             visible=True,
         ),
         AnalysisTableColumn(
             name="rise_events",
+            value_type=ValueType.INT,
             axis_label="Number of rise events",
             category="Event",
             visible=True,
         ),
         AnalysisTableColumn(
             name="fall_events",
+            value_type=ValueType.INT,
             axis_label="Number of fall events",
             category="Event",
             visible=True,
         ),
         AnalysisTableColumn(
             name="transient_events",
+            value_type=ValueType.INT,
             axis_label="Number of transient events",
             category="Event",
             visible=True,
         ),
         AnalysisTableColumn(
             name="nan_gap_events",
+            value_type=ValueType.INT,
             axis_label="Number of NaN-gap events",
             category="Event",
             visible=True,
         ),
         AnalysisTableColumn(
             name="mean_duration",
+            value_type=ValueType.FLOAT,
             axis_label="Mean duration (s)",
             unit="s",
             category="Event",
@@ -592,6 +600,7 @@ class EventAnalysis(BaseAnalysis):
     table_column_schema: ClassVar[tuple[AnalysisTableColumn, ...]] = (
         AnalysisTableColumn(
             name="event_id",
+            value_type=ValueType.INT,
             description="Stable event identifier within one analysis.",
             axis_label="Event ID",
             category="identity",
@@ -599,6 +608,7 @@ class EventAnalysis(BaseAnalysis):
         ),
         AnalysisTableColumn(
             name="event_type",
+            value_type=ValueType.ENUM,
             description="Event category.",
             axis_label="Event type",
             category="identity",
@@ -606,6 +616,7 @@ class EventAnalysis(BaseAnalysis):
         ),
         AnalysisTableColumn(
             name="x0",
+            value_type=ValueType.FLOAT,
             description="Event interval start.",
             unit="s",
             axis_label="Time (s)",
@@ -614,6 +625,7 @@ class EventAnalysis(BaseAnalysis):
         ),
         AnalysisTableColumn(
             name="x1",
+            value_type=ValueType.FLOAT,
             description="Event interval end.",
             unit="s",
             axis_label="Time (s)",
@@ -622,6 +634,7 @@ class EventAnalysis(BaseAnalysis):
         ),
         AnalysisTableColumn(
             name="duration",
+            value_type=ValueType.FLOAT,
             description="Absolute interval duration.",
             unit="s",
             axis_label="Duration (s)",
@@ -631,6 +644,8 @@ class EventAnalysis(BaseAnalysis):
     ) + tuple(
         AnalysisTableColumn(
             name=f"{prefix}_{key}",
+            # ``n`` is a sample count; every other statistic is a float.
+            value_type=ValueType.INT if key == "n" else ValueType.FLOAT,
             axis_label=f"{prefix.capitalize()} {key}",
             category=category,
             visible=True,
