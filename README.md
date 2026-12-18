@@ -14,6 +14,11 @@ Current analysis includes line-scan kymograph analysis for blood-flow velocity (
 One example GUI that uses AcqStore is
 [CloudScope](https://mapmanager.github.io/cloudscope/).
 
+## Requirements
+
+- Python 3.14+ (see `.python-version`)
+- [uv](https://docs.astral.sh/uv/)
+
 ## Install (development)
 
 ```bash
